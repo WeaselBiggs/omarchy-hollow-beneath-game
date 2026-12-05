@@ -1,0 +1,1923 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Hollow Beneath</title>
+<meta name="description" content="Grim DOS-style dungeon crawl of dice, steel and sorcery">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
+  canvas { display: block; }
+  #hud { position: fixed; inset: 12px 24px auto 24px; display: flex; justify-content: space-between; font-size: 18px; pointer-events: none; }
+  .screen { position: fixed; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 60%, transparent); z-index: 5; }
+  .screen.show { display: grid; }
+  .screen > div { padding: 28px 44px; max-width: 760px; background: color-mix(in srgb, var(--background) 94%, transparent); border: 3px double color-mix(in srgb, var(--foreground) 60%, var(--background)); }
+  .screen button, .screen [data-click] { pointer-events: auto; }
+  .screen h1 { margin: 0 0 16px; font-size: 52px; letter-spacing: 4px; color: var(--accent); }
+  .screen p { margin: 8px 0; font-size: 18px; }
+  .key { color: var(--accent); font-weight: bold; }
+  .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
+  #help table { margin: 12px auto; border-spacing: 20px 6px; font-size: 18px; text-align: left; }
+
+  #ui { position: fixed; inset: 46px 20px 18px 20px; display: flex; gap: 14px; pointer-events: none; font-size: clamp(11px, min(1.2vw, 2.05vh), 20px); line-height: 1.38; }
+  .box { border: 3px double color-mix(in srgb, var(--foreground) 55%, var(--background)); background: color-mix(in srgb, var(--background) 88%, transparent); }
+  #term { flex: 1; min-width: 0; display: flex; flex-direction: column;
+    background-image: repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in srgb, var(--foreground) 5%, transparent) 2px 3px); }
+  #bar { background: color-mix(in srgb, var(--foreground) 85%, var(--background)); color: var(--background); padding: 1px 10px; font-weight: bold; display: flex; justify-content: space-between; white-space: nowrap; overflow: hidden; }
+  #log { flex: 1; min-height: 0; overflow: hidden; padding: 8px 14px 4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 3em); mask-image: linear-gradient(to bottom, transparent 0, #000 3em); }
+  .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #menu { border-top: 1px solid color-mix(in srgb, var(--foreground) 35%, var(--background)); padding: 6px 10px 8px; min-height: 11.2em; transition: opacity .12s; }
+  #menu.wait { opacity: .35; }
+  .mt { color: var(--accent); font-weight: bold; letter-spacing: 1px; padding: 0 4px; }
+  .mt::after { content: '_'; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .opt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; cursor: pointer; }
+  #ui.live .opt { pointer-events: auto; }
+  .opt.sel { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+  .opt.off { opacity: .45; }
+  #side { width: 37ch; flex: none; display: flex; flex-direction: column; gap: 12px; }
+  #diebox { height: 21%; position: relative; background: color-mix(in srgb, var(--background) 35%, transparent); }
+  #dienum { position: absolute; inset: 0; display: grid; place-items: center; font-size: 2.6em; font-weight: bold; color: var(--background); padding-bottom: .5em; }
+  #dielabel { position: absolute; bottom: 4px; left: 0; right: 0; text-align: center; white-space: nowrap; overflow: hidden; }
+  #sheet, #map { margin: 0; padding: 6px 10px; font: inherit; white-space: pre; overflow: hidden; }
+  #map { flex: 1; min-height: 0; line-height: 1.14; }
+  .r { color: var(--red); } .g { color: var(--green); } .y { color: var(--yellow); } .c { color: var(--cyan); }
+  .m { color: var(--magenta); } .o { color: var(--orange); } .a { color: var(--accent); } .b { color: var(--blue); }
+  .d { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
+  .h { color: var(--accent); font-weight: bold; letter-spacing: 1px; }
+</style>
+<!-- three.js 0.180 and its bloom passes, as one global THREE. Game Vibes keeps
+     three.min.js beside the games, since a page opened from a file can load a
+     script next to it but not a module. -->
+<script src="../three.min.js"></script>
+</head>
+<body>
+<div id="hud"><span>RENOWN <span id="score">0</span></span><span class="dim">BEST <span id="best">—</span></span></div>
+
+<div id="ui">
+  <div id="term" class="box">
+    <div id="bar"><span>C:\HOLLOW&gt; <span id="where">TAVERN.EXE</span></span><span id="barhint">1-9 / ARROWS + ENTER</span></div>
+    <div id="log"></div>
+    <div id="menu"></div>
+  </div>
+  <div id="side">
+    <div id="diebox" class="box"><div id="dienum"></div><div id="dielabel" class="d">the bones are waiting</div></div>
+    <pre id="sheet" class="box"></pre>
+    <pre id="map" class="box"></pre>
+  </div>
+</div>
+
+<div id="title" class="screen show"><div>
+  <h1>THE HOLLOW BENEATH</h1>
+  <p>Something woke under the old abbey. Roll the bones, descend five depths, and kill whatever rules there.</p>
+  <p id="title-save" class="key"></p>
+  <p><span class="key">1-9</span> or <span class="key">↑</span> <span class="key">↓</span> + <span class="key">Enter</span> to choose · <span class="key">Space</span> to begin</p>
+  <p class="dim">? for all controls</p>
+</div></div>
+
+<div id="paused" class="screen"><div>
+  <h1>PAUSED</h1>
+  <p>Press <span class="key">Esc</span> to resume</p>
+  <p class="dim">Your hero is saved whenever you stand at a crossroads.</p>
+  <p class="leave">Press <span class="key">Q</span> to go back to Game Vibes</p>
+</div></div>
+
+<div id="over" class="screen"><div>
+  <h1 id="over-title">GAME OVER</h1>
+  <p id="over-detail"></p>
+  <p id="over-best" class="key"></p>
+  <p>Press <span class="key">Space</span> to roll a new hero</p>
+</div></div>
+
+<div id="help" class="screen"><div>
+  <h1>CONTROLS</h1>
+  <table>
+    <tr><td class="key">1 – 9</td><td>Pick that option</td></tr>
+    <tr><td class="key">↑ ↓ / W S</td><td>Move the cursor</td></tr>
+    <tr><td class="key">Enter / Space</td><td>Confirm, skip text</td></tr>
+    <tr><td class="key">← → / A D</td><td>Take back or spend a stat point</td></tr>
+    <tr><td class="key">Backspace</td><td>Back out of a menu</td></tr>
+    <tr><td class="key">Mouse</td><td>Click any option</td></tr>
+    <tr><td class="key">Esc / P</td><td>Pause, resume, back to all games</td></tr>
+    <tr><td class="key">M</td><td>Sound on or off</td></tr>
+    <tr><td class="key">?</td><td>This help (from title or pause)</td></tr>
+  </table>
+  <p class="dim">Every roll is a d20 + your bonus against a target. A 20 always succeeds; a 1 always fails.</p>
+  <p class="dim">Press any key to close</p>
+</div></div>
+
+<script type="module">
+
+// =============================================================================
+// SETTINGS — change these.
+// NAME namespaces saved data. PALETTE is the desktop's theme, which Game Vibes hands the game
+// as it opens; the colours written here only stand in without one, so leave them and take
+// every colour in the game from PALETTE.
+// =============================================================================
+const NAME = 'hollow-beneath';
+const PALETTE = themed({
+  mode: 'dark',
+  background: '#1a1b26', foreground: '#a9b1d6', accent: '#7aa2f7', muted: '#414868',
+  red: '#f7768e', green: '#9ece6a', yellow: '#e0af68', blue: '#7aa2f7', magenta: '#ad8ee6', cyan: '#449dab', orange: '#eb927b',
+});
+const BEST_IS = 'higher';                 // 'lower' for times and move counts: then only a won round can set it
+const formatScore = value => Math.floor(value).toLocaleString();
+const KEY_REPEAT = true;                  // true: a held move key repeats, for cursors on boards and cards
+
+// =============================================================================
+// THE FRAME, PART ONE: what the game builds on. Keep it; change only ACTIONS, the camera,
+// the lights and the fog. The game may use: renderer, scene, camera, sun, fitCamera, saved,
+// FIXED_SEED, random, isHeld, wasPressed, pointer, wasClicked, pick, pickPlane, sound, noise,
+// score, best, state, shake, $. Names starting with _ are the frame's alone.
+// =============================================================================
+
+// omarchy-games-vibes-launch opens the game as index.html#palette=<the current theme as JSON>, and
+// `omarchy agent look page --theme` does the same for another theme. #seed=1 replays the same round.
+function launchParam(name) {
+  return new URLSearchParams(location.hash.slice(1)).get(name);
+}
+
+function themed(fallback) {
+  let current = {};
+  try { current = JSON.parse(launchParam('palette') ?? '{}'); } catch {}
+  const palette = { ...fallback };
+  for (const key of Object.keys(fallback)) {
+    const value = current[key];
+    if (key === 'mode' ? value === 'light' || value === 'dark' : /^#[0-9a-f]{6}$/i.test(value ?? '')) palette[key] = value;
+  }
+  return palette;
+}
+
+for (const [key, value] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${key}`, value);
+
+// Saved data. Storage can fail or hold junk; the game must still run.
+const saved = {
+  get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:${key}`)); return v ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {} },
+  remove(key) { try { localStorage.removeItem(`omarchy-game:${NAME}:${key}`); } catch {} },
+};
+
+// Seeded randomness, so #seed=1 plays the same round on every run.
+const FIXED_SEED = launchParam('seed') !== null;
+let _seed = Number(launchParam('seed') ?? Date.now()) >>> 0;
+function random() {
+  _seed = (_seed + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(_seed ^ (_seed >>> 15), _seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// Without WebGL nothing can draw, so say so in the window rather than show a title screen that never starts.
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (error) {
+  for (const screen of document.querySelectorAll('.screen, #hud')) screen.remove();
+  document.body.insertAdjacentHTML('beforeend', '<div class="screen show"><div><h1>NO 3D</h1><p>This game needs WebGL, and the browser could not start it on this computer.</p><p class="dim"></p></div></div>');
+  document.querySelector('.screen .dim').textContent = error.message;
+  throw error;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(PALETTE.background);
+scene.fog = new THREE.Fog(PALETTE.background, 30, 70);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 200);
+
+// Lit this way, a MeshStandardMaterial shows close to its PALETTE colour in dark and light themes alike.
+const _light = PALETTE.mode === 'light';
+scene.add(new THREE.HemisphereLight('#ffffff', PALETTE.background, _light ? 0.7 : 0.9));
+const sun = new THREE.DirectionalLight('#ffffff', _light ? 1.2 : 1.5);
+sun.position.set(6, 15, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 50 });
+scene.add(sun);
+
+// Aim the camera down at a width × depth area around target, tilted from the horizontal, and back it
+// off until all four corners of the area are inside the window with a margin. Call it from resized().
+function fitCamera(width, depth, { tilt = 0.9, target = [0, 0, 0], margin = 0.9 } = {}) {
+  const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => new THREE.Vector3(target[0] + x * width / 2, target[1], target[2] + z * depth / 2));
+  const place = distance => {
+    camera.position.set(target[0], target[1] + distance * Math.sin(tilt), target[2] + distance * Math.cos(tilt));
+    camera.lookAt(...target);
+    camera.updateMatrixWorld();
+  };
+  const fits = () => corners.every(corner => {
+    if (corner.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) return false;   // behind the camera
+    const p = corner.clone().project(camera);
+    return Math.abs(p.x) <= margin && Math.abs(p.y) <= margin;
+  });
+  let near = 0.5, far = 1000;
+  for (let i = 0; i < 40; i++) {
+    const distance = (near + far) / 2;
+    place(distance);
+    if (fits()) far = distance; else near = distance;
+  }
+  place(far);
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  if (typeof resized === 'function') resized();
+});
+
+// Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
+// frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
+const ACTIONS = {
+  left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'],
+  action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'], back: ['Backspace'],
+  n1: ['Digit1', 'Numpad1'], n2: ['Digit2', 'Numpad2'], n3: ['Digit3', 'Numpad3'], n4: ['Digit4', 'Numpad4'], n5: ['Digit5', 'Numpad5'],
+  n6: ['Digit6', 'Numpad6'], n7: ['Digit7', 'Numpad7'], n8: ['Digit8', 'Numpad8'], n9: ['Digit9', 'Numpad9'],
+};
+const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
+let _inStep = false;
+const isHeld = action => ACTIONS[action].some(code => _held.has(code));
+const wasPressed = action => ACTIONS[action].some(code => (_inStep ? _stepPressed : _pressed).has(code));
+addEventListener('keydown', event => {
+  if (Object.values(ACTIONS).flat().includes(event.code)) event.preventDefault();
+  const moving = ['left', 'right', 'up', 'down'].some(action => ACTIONS[action].includes(event.code));
+  if (!event.repeat || (KEY_REPEAT && moving)) { _pressed.add(event.code); _stepPressed.add(event.code); }
+  _held.add(event.code);
+  _unlockSound();
+});
+addEventListener('keyup', event => _held.delete(event.code));
+addEventListener('blur', () => _held.clear());
+
+// The mouse, for games that want it. pointer.x/y run -1..1 across the window; wasClicked(button) works
+// like wasPressed (0 left, 1 middle, 2 right); pick(objects) is the nearest hit under the pointer, or null.
+const pointer = new THREE.Vector2(), _clicks = new Set(), _stepClicks = new Set(), _raycaster = new THREE.Raycaster();
+const wasClicked = (button = 0) => (_inStep ? _stepClicks : _clicks).has(button);
+renderer.domElement.addEventListener('pointermove', event => pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1));
+renderer.domElement.addEventListener('pointerdown', event => { _clicks.add(event.button); _stepClicks.add(event.button); _unlockSound(); });
+renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
+document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });  // a clicked button must not keep focus for Space
+function pick(objects) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.intersectObjects(objects, true)[0] ?? null;
+}
+function pickPlane(y = 0) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+}
+
+// Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
+let _audio = null, _muted = saved.get('muted', false);
+function _unlockSound() {
+  try { _audio ??= new AudioContext(); _audio.resume(); } catch {}
+}
+function sound(freq = 440, seconds = 0.1, type = 'square', slideTo = freq, volume = 0.15) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, osc = _audio.createOscillator(), gain = _audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + seconds);
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  osc.connect(gain).connect(_audio.destination);
+  osc.start(t);
+  osc.stop(t + seconds);
+}
+// Noise for knocks, thuds, explosions and mechanical clicks: lower `tone` sounds duller.
+function noise(seconds = 0.15, volume = 0.2, tone = 2000) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, buffer = _audio.createBuffer(1, Math.ceil(_audio.sampleRate * seconds), _audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = _audio.createBufferSource(), filter = _audio.createBiquadFilter(), gain = _audio.createGain();
+  source.buffer = buffer;
+  filter.type = 'lowpass';
+  filter.frequency.value = tone;
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  source.connect(filter).connect(gain).connect(_audio.destination);
+  source.start(t);
+}
+
+const $ = id => document.getElementById(id);
+let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
+let _helpFrom = 'title';
+
+// =============================================================================
+// THE GAME — The Hollow Beneath: a menu-driven text dungeon crawl.
+// G is the whole run as plain JSON (so it can be saved); C is the fight in progress; M the menu.
+// =============================================================================
+const FLOORS = 5;
+const STATS = ['str', 'dex', 'vit', 'mag'];
+const SN = { str: 'Strength', dex: 'Dexterity', vit: 'Vitality', mag: 'Magic' };
+const S3 = { str: 'STR', dex: 'DEX', vit: 'VIT', mag: 'MAG' };
+const SHINT = {
+  str: 'melee to-hit and damage; heavy arms and armour demand it',
+  dex: 'defence, finesse and ranged weapons, locks, traps, fleeing',
+  vit: '+1.5 HP a point; shrugs off poison, stuns and foul water',
+  mag: '+1.5 mana a point; spell power; tomes demand it',
+};
+let G = null, C = null, M = null, fresh = false, clickPick = -1;
+
+const ri = (a, b) => a + Math.floor(random() * (b - a + 1));
+const pickOne = list => list[Math.floor(random() * list.length)];
+const chance = p => random() < p;
+const sg = n => (n >= 0 ? '+' : '') + n;
+function wpick(list) {                       // [[thing, weight], ...]
+  let total = 0;
+  for (const [, w] of list) total += w;
+  let r = random() * total;
+  for (const [x, w] of list) if ((r -= w) < 0) return x;
+  return list[0][0];
+}
+function dice(spec, mult = 1) {              // '2d6+3'
+  const m = /^(\d+)d(\d+)([+-]\d+)?$/.exec(spec);
+  let total = +(m[3] || 0);
+  for (let i = 0; i < m[1] * mult; i++) total += ri(1, +m[2]);
+  return total;
+}
+
+// ----------------------------------------------------------------------------- classes
+const CLASSES = {
+  sellsword: { n: 'Sellsword', base: { str: 16, dex: 12, vit: 14, mag: 8 }, gold: 30, kit: ['shortsword', 'gambeson', 'buckler', 'minor', 'minor', 'bandage'], spells: [], talent: 'cleave',
+    d: 'A blade for hire with more scars than coin. Hits hard, bleeds slow.' },
+  cutpurse: { n: 'Cutpurse', base: { str: 11, dex: 17, vit: 11, mag: 11 }, gold: 60, kit: ['dagger', 'gambeson', 'minor', 'minor', 'smoke', 'skey', 'knives'], spells: [], talent: 'backstab',
+    d: 'Gallows-bait with quick hands. +2 on locks and traps, hard to pin down.' },
+  witch: { n: 'Hedge-Witch', base: { str: 8, dex: 12, vit: 10, mag: 18 }, gold: 25, kit: ['staff', 'robe', 'mana', 'mana', 'minor', 'minor'], spells: ['firebolt', 'mend'], talent: 'focus',
+    d: 'Driven from three villages for what she knows. Frail, and terrible.' },
+  penitent: { n: 'Penitent', base: { str: 14, dex: 9, vit: 14, mag: 14 }, gold: 20, kit: ['club', 'gambeson', 'buckler', 'holy', 'minor', 'minor', 'bandage'], spells: ['smite', 'bless'], talent: 'prayer',
+    d: 'A defrocked priest seeking a death that means something.' },
+};
+const TALENTS = {
+  cleave: { n: 'Cleaving Blow', d: '-2 to hit, double weapon dice', cd: 3 },
+  backstab: { n: 'Backstab', d: '+4 to hit, crits on 16+', cd: 3 },
+  focus: { n: 'Gather Will', d: 'regain 1d6 + level mana', cd: 3 },
+  prayer: { n: 'Desperate Prayer', d: 'heal 1d8 + 2 per level', cd: 4 },
+};
+const NAMES = ['Aldous', 'Brenna', 'Corvin', 'Dagny', 'Edrik', 'Fenna', 'Garrick', 'Hesper', 'Isolde', 'Jorund', 'Kaela', 'Lorcan', 'Maren', 'Osric', 'Petra', 'Roderic', 'Sable', 'Tamsin', 'Ulric', 'Wren', 'Ysolt', 'Bram', 'Mirela', 'Thessaly'];
+
+// ----------------------------------------------------------------------------- spells
+const SPELLS = {
+  firebolt: { n: 'Firebolt', cost: 3, req: 12, tier: 1, d: '1d10 fire, may set alight' },
+  frost: { n: 'Frost Shard', cost: 4, req: 13, tier: 1, d: '1d8 frost, chills (-2 to its attacks)' },
+  mend: { n: 'Mend Flesh', cost: 4, req: 12, tier: 1, d: 'heal 2d6 + twice your MAG bonus', out: true, self: true },
+  bless: { n: 'Blessing', cost: 3, req: 12, tier: 1, d: '+2 to all your rolls this fight', self: true },
+  hex: { n: 'Hex', cost: 4, req: 14, tier: 1, d: 'weakens a foe: -3 attack, -2 defence' },
+  smite: { n: 'Smite', cost: 5, req: 14, tier: 1, d: '2d6 holy; ruinous to the undead' },
+  cure: { n: 'Cleanse', cost: 4, req: 14, tier: 2, d: 'lifts poison, curses, bleeding and madness', out: true, self: true },
+  sleep: { n: 'Slumber', cost: 5, req: 15, tier: 2, d: 'a foe sleeps for 2 turns' },
+  blink: { n: 'Blink', cost: 4, req: 15, tier: 2, d: 'vanish from a fight without a roll', self: true },
+  drain: { n: 'Drain Life', cost: 6, req: 16, tier: 2, d: '1d10 shadow, heals you for half' },
+  stone: { n: 'Stoneskin', cost: 5, req: 16, tier: 2, d: '+4 defence this fight', self: true },
+  bolt: { n: 'Lightning', cost: 6, req: 18, tier: 2, d: '3d6 shock' },
+  venom: { n: 'Venom Cloud', cost: 6, req: 18, tier: 2, d: 'poisons every foe for 4 turns', all: true },
+  turn: { n: 'Turn Undead', cost: 6, req: 18, tier: 2, d: 'every undead: 2d6 holy and cowed for 2 turns', all: true },
+  mshield: { n: 'Mana Shield', cost: 6, req: 20, tier: 3, d: 'wounds drain your mana before your blood', self: true },
+  fireball: { n: 'Fireball', cost: 9, req: 22, tier: 3, d: '3d6 fire to every foe', all: true },
+  spear: { n: 'Bone Spear', cost: 8, req: 22, tier: 3, d: '3d8 shadow; cannot miss' },
+  nova: { n: 'Frost Nova', cost: 10, req: 24, tier: 3, d: '2d8 frost to all, chills, may freeze', all: true },
+  haste: { n: 'Quicken', cost: 8, req: 24, tier: 3, d: 'a second weapon strike each turn, 3 turns', self: true },
+  banish: { n: 'Banishment', cost: 10, req: 26, tier: 4, d: '4d10 to the undead, fiends and things from outside' },
+  chain: { n: 'Chain Lightning', cost: 12, req: 28, tier: 4, d: '4d6 shock to every foe', all: true },
+  meteor: { n: 'Starfall', cost: 16, req: 34, tier: 4, d: '6d8 fire to every foe', all: true },
+};
+
+// ----------------------------------------------------------------------------- items
+const W = (n, dice_, stat, type, tier, req, val, x = {}) => ({ kind: 'weapon', n, dice: dice_, stat, type, tier, req, val, ...x });
+const A = (n, def, tier, req, val, x = {}) => ({ kind: 'armor', n, def, tier, req, val, ...x });
+const U = (n, fx, val, d, x = {}) => ({ kind: 'use', n, fx, val, d, ...x });
+const ITEMS = {
+  // weapons
+  dagger: W('Dagger', '1d4', 'dex', 'pierce', 1, {}, 8, { crit: 19 }),
+  club: W('Cudgel', '1d6', 'str', 'blunt', 1, {}, 6),
+  shortsword: W('Shortsword', '1d6', 'str', 'slash', 1, {}, 12),
+  handaxe: W('Hand Axe', '1d6', 'str', 'slash', 1, {}, 12),
+  staff: W('Quarterstaff', '1d6', 'str', 'blunt', 1, {}, 8, { hands: 2, mods: { mp: 4 } }),
+  spear: W('Boar Spear', '1d8', 'str', 'pierce', 1, { str: 12 }, 18),
+  shortbow: W('Shortbow', '1d6', 'dex', 'pierce', 1, { dex: 12 }, 20, { hands: 2 }),
+  mace: W('Flanged Mace', '1d8', 'str', 'blunt', 2, { str: 14 }, 55),
+  longsword: W('Longsword', '1d8', 'str', 'slash', 2, { str: 14 }, 60),
+  scimitar: W('Scimitar', '1d8', 'dex', 'slash', 2, { dex: 15 }, 60),
+  rapier: W('Rapier', '1d8', 'dex', 'pierce', 2, { dex: 17 }, 75, { crit: 19 }),
+  flail: W('Flail', '1d8+1', 'str', 'blunt', 2, { str: 17 }, 80),
+  longbow: W('Longbow', '1d8+1', 'dex', 'pierce', 2, { dex: 19 }, 85, { hands: 2 }),
+  battleaxe: W('Battle Axe', '1d10', 'str', 'slash', 2, { str: 19 }, 90),
+  wand: W('Witchwood Rod', '1d8', 'mag', 'shadow', 2, { mag: 18 }, 90),
+  crossbow: W('Arbalest', '1d10+1', 'dex', 'pierce', 3, { dex: 22 }, 170, { hands: 2 }),
+  warhammer: W('Warhammer', '1d10+1', 'str', 'blunt', 3, { str: 22 }, 170),
+  bastard: W('Bastard Sword', '1d10+2', 'str', 'slash', 3, { str: 23 }, 190),
+  estoc: W('Estoc', '1d10', 'dex', 'pierce', 3, { dex: 24 }, 190, { crit: 19 }),
+  halberd: W('Halberd', '2d6', 'str', 'slash', 3, { str: 24 }, 200, { hands: 2 }),
+  emberstaff: W('Ember Staff', '1d12', 'mag', 'fire', 3, { mag: 24 }, 210, { hands: 2, mods: { mp: 8 } }),
+  runeblade: W('Runed Blade', '1d12+2', 'str', 'slash', 4, { str: 27 }, 380),
+  greatsword: W('Greatsword', '2d6+2', 'str', 'slash', 4, { str: 29 }, 400, { hands: 2 }),
+  exaxe: W("Headsman's Axe", '1d12+4', 'str', 'slash', 4, { str: 31 }, 420, { hands: 2 }),
+  maul: W('Great Maul', '2d8', 'str', 'blunt', 4, { str: 33 }, 440, { hands: 2 }),
+  fangs: W('Twin Fangs', '2d6', 'dex', 'pierce', 4, { dex: 30 }, 420, { crit: 18 }),
+  warbow: W('War Bow', '2d6+2', 'dex', 'pierce', 4, { dex: 32 }, 430, { hands: 2 }),
+  voidrod: W('Rod of the Void', '2d6+2', 'mag', 'shadow', 4, { mag: 30 }, 430),
+  // armour
+  gambeson: A('Padded Gambeson', 1, 1, {}, 10),
+  robe: A("Apprentice's Robe", 1, 1, { mag: 12 }, 15, { mods: { mp: 4 } }),
+  leather: A('Leather Jerkin', 2, 1, { str: 10 }, 30),
+  studded: A('Studded Leather', 3, 2, { str: 13 }, 70),
+  chain: A('Chain Shirt', 4, 2, { str: 16 }, 110, { cap: 2 }),
+  vestments: A("Warlock's Vestments", 2, 3, { mag: 20 }, 160, { mods: { mp: 10 } }),
+  shadow: A('Shadow Leathers', 4, 3, { dex: 22 }, 190),
+  scale: A('Scale Hauberk', 5, 3, { str: 21 }, 200, { cap: 1 }),
+  halfplate: A('Half Plate', 6, 4, { str: 26 }, 380, { cap: 1 }),
+  plate: A('Full Plate', 8, 4, { str: 32 }, 520, { cap: 0 }),
+  magerobe: A("Magister's Robe", 3, 4, { mag: 30 }, 400, { mods: { mp: 18 } }),
+  // shields
+  buckler: { kind: 'shield', n: 'Buckler', def: 1, tier: 1, req: {}, val: 12 },
+  round: { kind: 'shield', n: 'Round Shield', def: 2, tier: 2, req: { str: 14 }, val: 60 },
+  kite: { kind: 'shield', n: 'Kite Shield', def: 3, tier: 3, req: { str: 20 }, val: 160 },
+  tower: { kind: 'shield', n: 'Tower Shield', def: 4, tier: 4, req: { str: 28 }, val: 340 },
+  // trinkets take all their power from affixes
+  ring: { kind: 'ring', n: 'Ring', tier: 1, req: {}, val: 40 },
+  amulet: { kind: 'amulet', n: 'Amulet', tier: 1, req: {}, val: 50 },
+  // relics: fixed, named, rare
+  mercy: W('Mercy', '1d6+1', 'dex', 'pierce', 2, { dex: 15 }, 260, { crit: 18, uniq: true, mods: { hit: 2 } }),
+  widow: W("Widow's Wail", '1d10', 'str', 'slash', 3, { str: 18 }, 420, { uniq: true, mods: { leech: 1, el: { t: 'shadow', d: '1d6' } } }),
+  thornwood: W('Thornwood Staff', '1d8', 'mag', 'blunt', 3, { mag: 20 }, 400, { hands: 2, uniq: true, mods: { mag: 4, mp: 10 } }),
+  cinderplate: A('Cinderheart Mail', 6, 3, { str: 20 }, 450, { cap: 1, uniq: true, mods: { res: ['fire'], hp: 8 } }),
+  lanternshield: { kind: 'shield', n: "Gravewarden's Ward", def: 3, tier: 3, req: { str: 14 }, val: 380, uniq: true, mods: { res: ['shadow'], vit: 2 } },
+  knuckle: { kind: 'amulet', n: "Saint Aldric's Knuckle", tier: 3, req: {}, val: 400, uniq: true, mods: { mag: 3, mp: 10, res: ['shadow'] } },
+  loop: { kind: 'ring', n: "The Hangman's Loop", tier: 3, req: {}, val: 380, uniq: true, mods: { hit: 2, dmg: 3, hp: -6 } },
+  crown: { kind: 'amulet', n: 'Circlet of the Drowned King', tier: 4, req: {}, val: 600, uniq: true, mods: { str: 2, dex: 2, vit: 2, mag: 2 } },
+  // consumables
+  minor: U('Minor Healing Draught', 'heal', 15, 'heals 2d6+4', { dice: '2d6+4' }),
+  heal: U('Healing Potion', 'heal', 40, 'heals 4d6+8', { dice: '4d6+8' }),
+  greater: U('Greater Healing Potion', 'heal', 90, 'heals 8d6+16', { dice: '8d6+16' }),
+  mana: U('Mana Tincture', 'mana', 20, 'restores 2d6+6 mana', { dice: '2d6+6' }),
+  gmana: U('Greater Mana Tincture', 'mana', 55, 'restores 4d8+10 mana', { dice: '4d8+10' }),
+  antidote: U('Antidote', 'antidote', 12, 'purges poison'),
+  bandage: U('Clean Bandage', 'bandage', 6, 'stops bleeding, heals 1d6+2'),
+  ration: U('Hard Rations', 'ration', 5, 'heals 1d8+2, not while fighting'),
+  holy: U('Holy Water', 'holy', 25, 'lifts a curse; thrown, 3d8 holy at the unclean'),
+  fire: U('Fire Flask', 'fire', 30, '3d6 fire to every foe'),
+  smoke: U('Smoke Bomb', 'smoke', 25, 'escape a fight without a roll'),
+  whet: U('Whetstone', 'whet', 15, '+2 weapon damage for 3 fights'),
+  knives: U('Throwing Knives', 'knives', 10, 'a thrown DEX attack for 2d4'),
+  fury: U('Draught of Fury', 'fury', 30, '+2 to hit and damage this fight'),
+  bark: U('Ironbark Tonic', 'bark', 30, '+3 defence this fight'),
+  skey: U('Skeleton Key', 'skey', 30, 'opens any one lock, no roll'),
+  recall: U('Scroll of Recall', 'recall', 50, 'opens a rune-door to the tavern, and back'),
+  elixstr: U('Elixir of the Bear', 'elixir', 160, 'permanently +1 Strength', { stat: 'str' }),
+  elixdex: U('Elixir of the Fox', 'elixir', 160, 'permanently +1 Dexterity', { stat: 'dex' }),
+  elixvit: U('Elixir of the Ox', 'elixir', 160, 'permanently +1 Vitality', { stat: 'vit' }),
+  elixmag: U('Elixir of the Owl', 'elixir', 160, 'permanently +1 Magic', { stat: 'mag' }),
+  // banes: one answers each master of the Hollow
+  gravesalt: { kind: 'bane', n: 'Pouch of Grave-Salt', boss: 'necro', val: 0, d: 'the salted dead do not rise' },
+  phylactery: { kind: 'bane', n: 'Cracked Phylactery', boss: 'lich', val: 0, d: 'a soul-jar, already breaking' },
+  wyrmoil: { kind: 'bane', n: 'Wyrmbane Oil', boss: 'dragon', val: 0, d: 'eats through dragonscale' },
+  sigil: { kind: 'bane', n: 'Sigil of the Drowned Saints', boss: 'spawn', val: 0, d: 'steadies the mind, sears what should not be' },
+};
+for (const [k, s] of Object.entries(SPELLS)) {
+  ITEMS['tome_' + k] = { kind: 'tome', n: 'Tome of ' + s.n, spell: k, tier: s.tier, val: 30 + s.tier * 45, d: `teaches ${s.n} (needs MAG ${s.req})` };
+  if (!s.out && k !== 'bless') ITEMS['scroll_' + k] = { kind: 'scroll', n: 'Scroll of ' + s.n, spell: k, tier: s.tier, val: 15 + s.tier * 18, d: `casts ${s.n} once: ${s.d}` };
+}
+const GEAR = ['weapon', 'armor', 'shield', 'ring', 'amulet'];
+const UNIQUES = Object.keys(ITEMS).filter(k => ITEMS[k].uniq);
+const ELDICE = l => (l >= 4 ? '1d8' : l >= 2 ? '1d6' : '1d4');
+const add = (m, k, n) => { m[k] = (m[k] || 0) + n; };
+const PREFIX = [
+  { n: 'Keen', on: ['weapon'], f: (m, l) => add(m, 'hit', ri(1, 1 + (l >> 1))) },
+  { n: 'Vicious', on: ['weapon'], f: (m, l) => add(m, 'dmg', ri(1, 1 + l)) },
+  { n: 'Flaming', on: ['weapon'], f: (m, l) => { m.el = { t: 'fire', d: ELDICE(l) }; } },
+  { n: 'Rimed', on: ['weapon'], f: (m, l) => { m.el = { t: 'frost', d: ELDICE(l) }; } },
+  { n: 'Storm-Touched', on: ['weapon'], f: (m, l) => { m.el = { t: 'shock', d: ELDICE(l) }; } },
+  { n: 'Consecrated', on: ['weapon'], f: (m, l) => { m.el = { t: 'holy', d: ELDICE(l) }; } },
+  { n: 'Venomous', on: ['weapon'], f: m => { m.venom = 1; } },
+  { n: 'Sturdy', on: ['armor', 'shield'], f: (m, l) => add(m, 'def', ri(1, 1 + (l >> 2))) },
+  { n: 'Stalwart', on: ['armor', 'shield', 'ring', 'amulet'], f: (m, l) => add(m, 'hp', ri(3, 4 + l * 2)) },
+  { n: "Sage's", on: ['armor', 'ring', 'amulet'], f: (m, l) => add(m, 'mp', ri(3, 4 + l * 2)) },
+  { n: 'Ashen', on: ['armor', 'shield', 'ring', 'amulet'], f: m => { m.res = ['fire']; } },
+  { n: 'Winterproof', on: ['armor', 'shield', 'ring', 'amulet'], f: m => { m.res = ['frost']; } },
+  { n: 'Hallowed', on: ['armor', 'shield', 'ring', 'amulet'], f: m => { m.res = ['shadow']; } },
+];
+const SUFFIX = [
+  { n: 'of the Bear', on: GEAR, f: (m, l) => add(m, 'str', ri(1, 1 + l)) },
+  { n: 'of the Fox', on: GEAR, f: (m, l) => add(m, 'dex', ri(1, 1 + l)) },
+  { n: 'of the Ox', on: GEAR, f: (m, l) => add(m, 'vit', ri(1, 1 + l)) },
+  { n: 'of the Owl', on: GEAR, f: (m, l) => add(m, 'mag', ri(1, 1 + l)) },
+  { n: 'of Vigour', on: GEAR, f: (m, l) => add(m, 'hp', ri(3, 4 + l * 2)) },
+  { n: 'of the Mind', on: GEAR, f: (m, l) => add(m, 'mp', ri(3, 4 + l * 2)) },
+  { n: 'of Warding', on: ['armor', 'shield', 'ring', 'amulet'], f: (m, l) => add(m, 'def', ri(1, 1 + (l >> 2))) },
+  { n: 'of Precision', on: ['weapon', 'ring'], f: (m, l) => add(m, 'hit', ri(1, 1 + (l >> 1))) },
+  { n: 'of Slaughter', on: ['weapon', 'ring', 'amulet'], f: (m, l) => add(m, 'dmg', ri(1, 1 + (l >> 1))) },
+  { n: 'of the Leech', on: ['weapon'], f: m => { m.leech = 1; } },
+];
+// [item, weight, shallowest depth, deepest depth]
+const SUNDRIES = [['minor', 9, 1, 3], ['heal', 7, 2, 5], ['greater', 4, 4, 5], ['mana', 5, 1, 5], ['gmana', 3, 3, 5], ['antidote', 4, 1, 5], ['bandage', 4, 1, 5],
+  ['ration', 4, 1, 5], ['holy', 3, 1, 5], ['fire', 3, 1, 5], ['smoke', 2, 1, 5], ['whet', 3, 1, 5], ['knives', 3, 1, 5], ['fury', 2, 2, 5], ['bark', 2, 2, 5],
+  ['skey', 2, 1, 5], ['recall', 2, 1, 5], ['elixstr', 0.4, 2, 5], ['elixdex', 0.4, 2, 5], ['elixvit', 0.4, 2, 5], ['elixmag', 0.4, 2, 5]];
+
+// ----------------------------------------------------------------------------- bestiary
+const B = (n, tier, hp, def, ward, atk, dmg, xp, tags, x = {}) => ({ n, tier, hp, def, ward, atk, dmg, xp, tags, ...x });
+const BEASTS = {
+  rat: B('Plague Rat', 1, 6, 11, 9, 2, '1d4', 6, ['beast'], { on: { poison: 0.25 }, verb: 'bites' }),
+  bat: B('Gloom Bat', 1, 5, 13, 9, 3, '1d4', 6, ['beast'], { on: { bleed: 0.2 }, verb: 'rakes at you' }),
+  crows: B('Carrion Flock', 1, 7, 14, 9, 3, '1d4', 7, ['beast'], { on: { bleed: 0.3 }, verb: 'pecks and tears', res: ['pierce'] }),
+  goblin: B('Tunnel Goblin', 1, 8, 12, 10, 3, '1d6', 8, ['humanoid'], { verb: 'jabs' }),
+  skeleton: B('Restless Skeleton', 1, 10, 12, 10, 3, '1d6', 9, ['undead'], { weak: ['blunt', 'holy'], res: ['pierce', 'poison'], verb: 'hacks' }),
+  zombie: B('Bloated Corpse', 1, 14, 9, 10, 2, '1d6+1', 10, ['undead'], { weak: ['fire', 'holy', 'slash'], res: ['poison'], verb: 'clubs you with dead hands' }),
+  worm: B('Grave Worm', 1, 9, 10, 9, 2, '1d6', 7, ['beast'], { on: { weak: 0.25 }, verb: 'latches on' }),
+  acolyte: B('Hooded Acolyte', 1, 9, 11, 12, 3, '1d6', 9, ['humanoid', 'cult'], { on: { curse: 0.15 }, verb: 'slashes with a ritual knife' }),
+
+  ghoul: B('Ghoul', 2, 18, 12, 11, 5, '1d6+2', 20, ['undead'], { on: { stun: 0.2 }, weak: ['holy', 'fire'], res: ['poison'], verb: 'claws' }),
+  spider: B('Cellar Spider', 2, 15, 13, 10, 5, '1d6+1', 18, ['beast'], { on: { poison: 0.5 }, verb: 'sinks its fangs in' }),
+  deserter: B('Deserter', 2, 20, 14, 10, 5, '1d8+1', 20, ['humanoid'], { verb: 'swings a notched sword' }),
+  archer: B('Skeleton Archer', 2, 14, 13, 10, 6, '1d8', 18, ['undead'], { weak: ['blunt', 'holy'], res: ['pierce', 'poison'], verb: 'looses an arrow' }),
+  ooze: B('Weeping Ooze', 2, 24, 8, 12, 4, '1d6+1', 18, ['aberration'], { on: { corrode: 0.4 }, weak: ['fire', 'frost'], res: ['pierce', 'poison'], verb: 'engulfs your arm' }),
+  hound: B('Cinder Hound', 2, 16, 13, 10, 5, '1d6+1', 20, ['demon', 'dragon'], { on: { burn: 0.3 }, dtype: 'fire', res: ['fire'], weak: ['frost'], verb: 'snaps with burning jaws' }),
+  shade: B('Shade', 2, 12, 13, 14, 5, '1d6+1', 22, ['undead'], { on: { drain: 1 }, dtype: 'shadow', res: ['slash', 'pierce', 'blunt', 'poison'], weak: ['holy'], verb: 'reaches through you' }),
+  flayer: B('Cult Flayer', 2, 17, 12, 12, 5, '1d8', 20, ['humanoid', 'cult'], { on: { bleed: 0.4 }, verb: 'opens you with a hooked blade' }),
+
+  wight: B('Barrow Wight', 3, 30, 14, 14, 7, '1d8+3', 42, ['undead'], { on: { curse: 0.3, drain: 1 }, weak: ['holy'], res: ['poison', 'frost'], verb: 'strikes with a barrow-blade' }),
+  ogre: B('Pit Ogre', 3, 42, 13, 10, 6, '2d6+2', 45, ['humanoid'], { heavy: true, verb: 'batters you' }),
+  gargoyle: B('Gargoyle', 3, 28, 17, 13, 7, '1d8+2', 42, ['construct'], { res: ['slash', 'pierce', 'poison'], weak: ['blunt'], verb: 'rends with stone talons' }),
+  wraith: B('Wraith', 3, 22, 14, 16, 7, '1d8+2', 45, ['undead'], { on: { drain: 1 }, dtype: 'shadow', res: ['slash', 'pierce', 'blunt', 'poison'], weak: ['holy'], verb: 'passes a cold hand through your chest' }),
+  drakeling: B('Drakeling', 3, 32, 15, 13, 7, '1d8+3', 48, ['dragon'], { breath: '3d6', res: ['fire'], weak: ['frost'], verb: 'bites' }),
+  drowned: B('Drowned One', 3, 30, 14, 13, 7, '1d10+2', 42, ['aberration'], { on: { madness: 0.25 }, weak: ['shock'], verb: 'grasps with webbed hands' }),
+  golem: B('Bone Golem', 3, 36, 15, 12, 6, '1d10+2', 48, ['undead', 'construct'], { weak: ['blunt'], res: ['pierce', 'poison'], verb: 'slams a fist of fused skulls' }),
+  warlock: B('Ashen Warlock', 3, 24, 13, 16, 8, '2d6', 45, ['humanoid', 'cult'], { on: { burn: 0.3 }, dtype: 'fire', verb: 'hurls a gout of flame' }),
+  mimic: B('Mimic', 3, 34, 14, 12, 7, '2d6+1', 50, ['aberration'], { on: { stun: 0.2 }, special: true, verb: 'bites with a lid full of teeth' }),
+
+  thrall: B('Vampire Thrall', 4, 44, 16, 15, 9, '1d10+3', 75, ['undead'], { on: { drain: 1 }, weak: ['holy', 'fire'], res: ['poison'], verb: 'tears at your throat' }),
+  troll: B('Cave Troll', 4, 52, 14, 11, 8, '2d6+3', 80, ['humanoid'], { regen: 5, weak: ['fire'], verb: 'mauls you' }),
+  dknight: B('Death Knight', 4, 48, 18, 15, 9, '2d6+3', 90, ['undead'], { heavy: true, on: { curse: 0.2 }, weak: ['holy'], res: ['poison', 'frost'], verb: 'cuts with a black blade' }),
+  leech: B('Mind Leech', 4, 38, 14, 17, 9, '1d8+3', 78, ['aberration'], { on: { manaburn: 0.6, madness: 0.3 }, dtype: 'shadow', verb: 'drinks at your thoughts' }),
+  basilisk: B('Basilisk', 4, 46, 16, 13, 8, '2d6+2', 80, ['beast', 'dragon'], { on: { stun: 0.3, poison: 0.3 }, verb: 'snaps' }),
+  abom: B('Flesh Abomination', 4, 58, 12, 12, 8, '1d10+2', 85, ['aberration', 'undead'], { dbl: true, on: { bleed: 0.25 }, weak: ['fire'], verb: 'flails with too many arms' }),
+  wyvern: B('Wyvern', 4, 46, 16, 13, 9, '2d6+2', 85, ['dragon'], { on: { poison: 0.5 }, res: ['fire'], verb: 'stabs with its tail' }),
+  starspawn: B('Star-Spawn Larva', 4, 42, 15, 17, 9, '2d6+2', 88, ['aberration'], { on: { madness: 0.35 }, regen: 3, dtype: 'shadow', verb: 'lashes with a barbed tongue' }),
+  banshee: B('Banshee', 4, 36, 16, 17, 9, '2d6+1', 80, ['undead'], { wail: true, dtype: 'shadow', res: ['slash', 'pierce', 'blunt', 'poison'], weak: ['holy'], verb: 'claws at your soul' }),
+  fiend: B('Ember Fiend', 4, 46, 16, 15, 9, '2d6+3', 88, ['demon', 'dragon'], { on: { burn: 0.4 }, dtype: 'fire', res: ['fire'], weak: ['holy', 'frost'], verb: 'rakes with molten claws' }),
+
+  bonethrall: B('Bone Thrall', 3, 16, 13, 10, 7, '1d8+2', 0, ['undead'], { weak: ['blunt', 'holy'], res: ['pierce', 'poison'], special: true, verb: 'hacks' }),
+  // the masters of the Hollow: one is chosen at the start of each run
+  necro: B('Malachar the Pale', 5, 105, 16, 17, 10, '2d6+3', 500, ['humanoid'], { boss: 'necro', special: true, weak: ['holy'], res: ['shadow'], dtype: 'shadow', verb: 'lays a withering hand on you' }),
+  lich: B('Vhorza, the Unburied Queen', 5, 92, 17, 19, 10, '2d8+3', 500, ['undead'], { boss: 'lich', special: true, weak: ['holy', 'fire'], res: ['frost', 'shadow', 'poison'], dtype: 'frost', verb: 'hurls a lance of grave-ice' }),
+  dragon: B('Ossgrath the Cinder Wyrm', 5, 150, 19, 15, 10, '2d6+4', 500, ['dragon'], { boss: 'dragon', special: true, weak: ['frost'], res: ['fire'], verb: 'rakes you with claws like scythes' }),
+  spawn: B('The Spawn of Uul-Nagath', 5, 125, 15, 16, 9, '1d10+3', 500, ['aberration'], { boss: 'spawn', special: true, weak: ['shock'], res: ['shadow', 'poison'], regen: 5, verb: 'whips a tentacle across you' }),
+};
+const BOSSES = {
+  necro: { title: 'the Necromancer', affinity: ['undead', 'cult'], bane: 'gravesalt', lair: 'The Charnel Throne',
+    rumour: 'The churchyard graves are empty — dug out from below. Someone down there is collecting.',
+    intro: 'A man sits on a throne of stacked coffins, thin as a candle, stitching a dead child\'s hand to a soldier\'s wrist. "Another volunteer," says Malachar the Pale, without looking up. The corpses along the walls turn their heads.',
+    end: 'Malachar folds like wet paper. Along the walls, a hundred borrowed bodies sigh, and are finally allowed to fall.' },
+  lich: { title: 'the Lich', affinity: ['undead'], bane: 'phylactery', lair: 'The Frozen Sepulchre',
+    rumour: 'A queen was buried under the abbey a thousand years ago. The frost on the crypt doors grows from the inside.',
+    intro: 'Hoarfrost creeps across the flagstones toward your boots. On a bier of black ice, a crowned skeleton in rotted samite sits up. "We did not give you leave to breathe in Our presence," says Vhorza, the Unburied Queen.',
+    end: 'The crown rings on the ice. What was Vhorza is only bones now, and the cold that has gripped Vessel\'s End for a thousand years begins, slowly, to let go.' },
+  dragon: { title: 'the Dragon', affinity: ['dragon', 'demon'], bane: 'wyrmoil', lair: 'The Cinder Hoard',
+    rumour: 'The wells run warm, and the old shafts breathe brimstone. Something vast is sleeping on the abbey\'s gold.',
+    intro: 'The cavern floor is a drift of melted chalices and charred bone. The hill at its centre opens one eye the size of a shield. "Little thief," rumbles Ossgrath the Cinder Wyrm, and the air begins to shimmer.',
+    end: 'Ossgrath crashes down across his hoard, and the furnace in his chest gutters and goes dark. The gold is still too hot to touch.' },
+  spawn: { title: 'the Eldritch Spawn', affinity: ['aberration'], bane: 'sigil', lair: 'The Dreaming Pit',
+    rumour: 'The fishermen all dream the same dream: a drowned eye, opening. Half of them walked into the tarn, smiling.',
+    intro: 'The chamber is a wound in the world. Something fills it — a tide of eyes and mouths and slow grey limbs, whispering your name in your mother\'s voice. You understand that it has been dreaming of you. It is so pleased you came.',
+    end: 'It does not die so much as forget how to exist. The whispering stops mid-word. For the first time in weeks, you can hear yourself think.' },
+};
+const CHAMPS = [
+  { n: 'Ironhide', f: e => { e.def += 3; e.hp = Math.round(e.hp * 1.25); } },
+  { n: 'Plagued', f: e => { e.on = { ...e.on, poison: 0.6 }; } },
+  { n: 'Burning', f: e => { e.dtype = 'fire'; e.on = { ...e.on, burn: 0.5 }; e.res = [...(e.res || []), 'fire']; } },
+  { n: 'Vile', f: e => { e.atk += 2; e.dmg = e.dmg.replace(/([+-]\d+)?$/, m => sg((+m || 0) + 2)); } },
+  { n: 'Hexed', f: e => { e.on = { ...e.on, curse: 0.35 }; e.ward += 2; } },
+  { n: 'Bloodmad', f: e => { e.dbl = true; e.def -= 2; } },
+];
+
+// ----------------------------------------------------------------------------- words
+const DEPTH_NAMES = ['', 'The Undercroft', 'The Ossuary Galleries', 'The Drowned Vaults', 'The Reliquary Deep'];
+const ROOM_TEXT = {
+  empty: ['A vaulted cellar. Pews have been stacked against the far door and clawed apart from the other side.', 'A scriptorium. Every page of every book has been filled with the same word, in the same hand.',
+    'Niches line the walls, each holding a skull with its jaw wired shut.', 'A collapsed dormitory. Small shoes are lined up neatly beside beds that are no longer there.',
+    'Rain drips through from somewhere far above. The puddle on the floor is the wrong colour.', 'A refectory. The table is laid for forty. The meal has been waiting a long time.',
+    'A bare stone cell. Someone counted days on the wall, then stopped counting and began to draw eyes.', 'Roots have broken through the ceiling. Things hang from them, wrapped tight, turning slowly.'],
+  monster: ['The stink reaches you before the sound does.', 'Your torch gutters. Something in the dark exhales.', 'Bones crunch under your boot — and something answers.', 'This chamber is a nest. The nest is occupied.',
+    'Wet sounds. Feeding sounds. They stop when you enter.'],
+  treasure: ['A burial chamber the looters missed. A banded chest squats at the foot of the bier.', 'An abbot\'s strongroom. One chest remains, furred with dust.', 'A dead man slumps against a chest, both arms still around it.'],
+  trap: ['A long gallery. The flagstones are suspiciously clean.', 'A narrow passage of carved saints, all of them looking at the floor.', 'The corridor ahead is quiet in the way a held breath is quiet.'],
+  shrine: ['A side-chapel. Candles burn on the altar, though no one has lit them in a century.', 'A shrine cut into the living rock, its saint\'s face worn away by pleading hands.'],
+  fountain: ['Water trickles from a stone mouth into a cracked basin. It is the first clean sound you have heard down here.'],
+  corpse: ['An adventurer lies face-down, pack still strapped on. Not long dead.', 'A body in rusted mail sits against the wall, head bowed as if napping.', 'Someone hanged themselves here from the lamp bracket. Their boots are good.'],
+  library: ['Shelves sag under grimoires chained shut. One lies open on a lectern, its ink still crawling.'],
+  prisoner: ['Iron cages hang from the vault. In one of them, something alive whispers: "Please."'],
+  camp: ['A dry alcove with one door and the cold ashes of an old fire. Someone survived a night here.'],
+  peddler: ['Lantern-light. A hunched figure sits among bundles and jars, utterly unafraid. "Buying? Selling? Dying? I cater to all three."'],
+  stairs: ['A stair spirals down into colder air. The steps are worn hollow by feet that only ever went one way.'],
+  reliquary: ['A vault of the old order. Behind a grille of silver bars, something rests on rotted velvet.'],
+  start: ['The way back up has sealed itself behind you. There is only down.'],
+};
+const ROOM_NAME = { empty: 'empty chamber', monster: 'a lair', treasure: 'treasure vault', trap: 'trapped gallery', shrine: 'shrine', fountain: 'fountain', corpse: 'the dead', library: 'library',
+  prisoner: 'cages', camp: 'campsite', peddler: 'the peddler', stairs: 'stairs down', reliquary: 'reliquary', start: 'where you came in', boss: 'the black door' };
+const TRAPS = {
+  darts: { n: 'dart trap', save: 'dex', type: 'pierce', fx: 'poison', spot: 'Pin-holes in the saints\' eyes: a dart trap, and the darts will be dipped.', act: 'throw yourself flat' },
+  pit: { n: 'spiked pit', save: 'dex', type: 'pierce', spot: 'One slab sits a hair lower than the rest: a pit, and you can smell the spikes.', act: 'catch the edge' },
+  gas: { n: 'gas trap', save: 'vit', type: 'poison', fx: 'poison', spot: 'A wire at ankle height runs to clay jars in the ceiling: rot-gas.', act: 'hold your breath' },
+  rune: { n: 'warding rune', save: 'mag', type: 'fire', fx: 'curse', spot: 'A rune is scratched under the dust, and it is still warm.', act: 'turn the spell aside' },
+  blade: { n: 'scything blade', save: 'dex', type: 'slash', fx: 'bleed', spot: 'A slot runs the length of both walls, at the height of a neck.', act: 'duck under it' },
+};
+const RUMOURS = [
+  'Skeletons shrug off arrows, and a blade just slips between the ribs. Bring something heavy.',
+  'The old order kept a reliquary on the fourth depth. Whatever rules below, the monks forged an answer to it.',
+  'When something big hauls back or draws breath — raise your guard. A defended blow is half a blow.',
+  'Shades and wraiths laugh at steel. Fire, faith or sorcery, friend. Or run.',
+  'A chest that breathes is not a chest.',
+  'Drink from no fountain down there unless your gut is iron.',
+  'Trolls knit their flesh shut. Burn them, and it stays open.',
+  'A scroll of recall will bring you back here. Once. Buy one before you need one.',
+  'The blood altars keep their bargains. That is the worst thing about them.',
+  'Poison follows you from room to room. Carry an antidote or carry a shroud.',
+];
+const VERBS = { slash: 'slash', pierce: 'run through', blunt: 'smash', fire: 'scorch', shadow: 'blast', frost: 'freeze', shock: 'shock', holy: 'smite' };
+
+// ----------------------------------------------------------------------------- the terminal
+const logEl = $('log'), menuEl = $('menu');
+let queue = [], queueWait = 0, dirty = true;
+const SFX = {
+  roll: () => { noise(0.12, 0.12, 3000); sound(300, 0.05, 'square', 500, 0.04); },
+  hit: () => noise(0.12, 0.25, 900),
+  crit: () => { noise(0.2, 0.3, 1400); sound(660, 0.25, 'sawtooth', 220, 0.08); },
+  miss: () => noise(0.08, 0.06, 5000),
+  hurt: () => { noise(0.18, 0.28, 500); sound(140, 0.15, 'sawtooth', 70, 0.1); shake = 0.25; $('term').animate([{ transform: 'translate(5px,-2px)' }, { transform: 'translate(-4px,2px)' }, { transform: 'none' }], { duration: 180 }); },
+  spell: () => sound(500, 0.25, 'sine', 1400, 0.1),
+  heal: () => sound(520, 0.14, 'sine', 780, 0.08),
+  gold: () => sound(1200, 0.06, 'triangle', 1800, 0.06),
+  level: () => { sound(440, 0.5, 'triangle', 440, 0.08); sound(554, 0.5, 'triangle', 554, 0.08); sound(659, 0.5, 'triangle', 1318, 0.08); },
+  dead: () => { sound(110, 1.4, 'sawtooth', 40, 0.15); noise(0.8, 0.2, 300); },
+  door: () => noise(0.25, 0.15, 400),
+  bad: () => sound(200, 0.25, 'square', 90, 0.08),
+  boss: () => { sound(70, 1.5, 'sawtooth', 50, 0.15); sound(74, 1.5, 'sawtooth', 52, 0.1); noise(0.8, 0.15, 300); },
+  win: () => { sound(523, 0.8, 'triangle', 523, 0.08); sound(659, 0.8, 'triangle', 659, 0.08); sound(784, 0.8, 'triangle', 784, 0.08); sound(1046, 1, 'sine', 1046, 0.06); },
+  blip: () => sound(700, 0.03, 'square', 700, 0.03),
+};
+function say(html = '', sfx, wait = 50, die) { queue.push({ html, sfx, wait, die }); dirty = true; }
+function head(text) { say(''); say(`<span class="h">== ${text} ==</span>`, 'door', 120); }
+function reveal(line, silent) {
+  const el = document.createElement('div');
+  el.className = 'ln';
+  el.innerHTML = line.html || '&nbsp;';
+  logEl.append(el);
+  while (logEl.childElementCount > 140) logEl.firstChild.remove();
+  logEl.scrollTop = logEl.scrollHeight;
+  if (line.die) showDie(line.die, silent);
+  if (!silent && line.sfx) SFX[line.sfx]();
+}
+function flush() { for (const line of queue) reveal(line, true); queue = []; }
+
+function menu(title, opts, cur = 0) {
+  if (G.dead) { if (!G.deadShown) { G.deadShown = true; deathMenu(); } return; }
+  opts = opts.filter(Boolean);
+  M = { title, opts, cur: Math.min(cur, opts.length - 1), top: 0 };
+  if (M.opts[M.cur]?.off) M.cur = Math.max(0, M.opts.findIndex(o => !o.off));
+  dirty = true;
+}
+function renderMenu() {
+  if (!M) { menuEl.innerHTML = ''; return; }
+  const n = M.opts.length;
+  if (M.cur < M.top) M.top = M.cur;
+  if (M.cur > M.top + 8) M.top = M.cur - 8;
+  let html = `<div class="mt">${M.title}</div>`;
+  for (let i = M.top; i < Math.min(n, M.top + 9); i++) {
+    const o = M.opts[i];
+    html += `<div class="opt${i === M.cur ? ' sel' : ''}${o.off ? ' off' : ''}" data-i="${i}"><span class="key">${i - M.top + 1}</span> ${o.label}${o.hint ? ` <span class="d">— ${o.hint}</span>` : ''}</div>`;
+  }
+  if (n > 9) html += `<div class="d">  ${M.top > 0 ? '(more above) ' : ''}${n > M.top + 9 ? '(more below)' : ''}</div>`;
+  menuEl.innerHTML = html;
+}
+function choose(i) {
+  const o = M?.opts[i];
+  if (!o) return;
+  if (o.off) { SFX.bad(); return; }
+  SFX.blip();
+  o.fn();
+  dirty = true;
+}
+const backOpt = fn => ({ label: 'Back', back: true, fn });
+
+// ----------------------------------------------------------------------------- the hero
+function eqList() { return Object.values(G.p.eq).filter(Boolean); }
+function gear(k) { let t = 0; for (const it of eqList()) t += it.mods?.[k] || 0; return t; }
+function stat(k) { return G.p.base[k] + gear(k); }
+function mod(k) { return Math.floor((stat(k) - 10) / 4); }
+const prof = () => Math.floor(G.p.level / 2);
+function pmod() { const s = G.p.st; return -(s.curse ? 2 : 0) - (s.madness || 0) + (C?.b.bless ? 2 : 0); }
+function maxHP() { return Math.max(1, 10 + Math.floor(stat('vit') * 1.5) + (G.p.level - 1) * 5 + gear('hp') - G.p.hpPen); }
+function maxMP() { return Math.max(0, Math.floor(stat('mag') * 1.5) + (G.p.level - 1) * 2 + gear('mp')); }
+function pDEF() {
+  const a = G.p.eq.armor, s = G.p.eq.shield;
+  let d = 10 + (a ? base(a).def : 0) + (s ? base(s).def : 0) + Math.min(mod('dex'), a ? base(a).cap ?? 9 : 9) + gear('def');
+  if (C) d += (C.b.stone ? 4 : 0) + (C.b.bark ? 3 : 0) + (C.def ? 4 : 0) - (C.pst.corrode || 0);
+  return d;
+}
+const pRes = type => eqList().some(it => it.mods?.res?.includes(type));
+const thief = () => (G.p.cls === 'cutpurse' ? 2 : 0);
+function heal(n) { const p = G.p, was = p.hp; p.hp = Math.min(maxHP(), p.hp + Math.max(0, Math.round(n))); return p.hp - was; }
+function mana(n) { const p = G.p, was = p.mp; p.mp = Math.min(maxMP(), p.mp + Math.max(0, Math.round(n))); return p.mp - was; }
+function clampVitals() { G.p.hp = Math.min(G.p.hp, maxHP()); G.p.mp = Math.min(G.p.mp, maxMP()); }
+const needXP = level => 15 + 8 * level * level;
+function gainXP(n) {
+  const p = G.p;
+  if (n <= 0 || G.dead) return;
+  p.xp += n; p.xpAll += n;
+  while (p.xp >= needXP(p.level)) {
+    p.xp -= needXP(p.level);
+    p.level++; p.points += 4;
+    heal(maxHP() * 0.6); mana(maxMP() * 0.6);
+    say(`<span class="y">*** You have reached level ${p.level}. 4 points to spend — open Character. ***</span>`, 'level', 250);
+  }
+}
+function hurt(n, type, src) {
+  const p = G.p;
+  if (G.dead) return 0;
+  if (type && pRes(type)) n /= 2;
+  n = Math.max(1, Math.round(n));
+  if (C?.b.mshield && p.mp > 0) { const soak = Math.min(p.mp, n); p.mp -= soak; n -= soak; if (n <= 0) return 0; }
+  p.hp -= n;
+  if (p.hp <= 0) { p.hp = 0; G.dead = src; }
+  return n;
+}
+function roll(bonus, target) {
+  const r = ri(1, 20), tot = r + bonus;
+  return { r, tot, ok: r === 20 || (r !== 1 && tot >= target), txt: `<span class="d">[d20:</span> <b>${r}</b><span class="d">${sg(bonus)} = ${tot} vs ${target}]</span>` };
+}
+function check(stat_, dc, what, extra = 0) {
+  const R = roll(mod(stat_) + prof() + pmod() + extra + (C?.def ? 2 : 0), dc);
+  say(`${what} <span class="d">(${S3[stat_]})</span> ${R.txt} — ${R.ok ? '<span class="g">success</span>' : '<span class="r">failure</span>'}`, 'roll', 320, { r: R.r, ok: R.ok, label: `${S3[stat_]} check vs ${dc}` });
+  return R.ok;
+}
+
+// ----------------------------------------------------------------------------- items
+const base = it => ITEMS[it.k];
+function mk(k, lvl = 1, quality = 0) {
+  const b = ITEMS[k], it = { k, name: b.n, mods: JSON.parse(JSON.stringify(b.mods || {})), val: b.val };
+  if (!GEAR.includes(b.kind) || b.uniq) return it;
+  const trinket = b.kind === 'ring' || b.kind === 'amulet';
+  if (trinket) quality = Math.max(1, quality);
+  let pre = null, suf = null;
+  if (quality >= 2 || (quality === 1 && !trinket && chance(0.5))) pre = pickOne(PREFIX.filter(a => a.on.includes(b.kind)));
+  if (quality >= 2 || (quality === 1 && !pre)) suf = pickOne(SUFFIX.filter(a => a.on.includes(b.kind)));
+  if (pre) { pre.f(it.mods, lvl); it.name = `${pre.n} ${it.name}`; }
+  if (suf) { suf.f(it.mods, lvl); it.name = `${it.name} ${suf.n}`; }
+  it.val = Math.round(b.val * (1 + 0.6 * (!!pre + !!suf)) + lvl * 12 * (!!pre + !!suf));
+  return it;
+}
+function meets(req = {}) { return Object.entries(req).every(([k, v]) => stat(k) >= v); }
+function idesc(it) {
+  const b = base(it), out = [];
+  if (b.kind === 'weapon') out.push(`${b.dice} ${b.type}, ${S3[b.stat]}${b.hands === 2 ? ', two-handed' : ''}${b.crit ? `, crit ${b.crit}+` : ''}`);
+  if (b.kind === 'armor' || b.kind === 'shield') out.push(`DEF +${b.def}`);
+  if (b.d) out.push(b.d);
+  const m = it.mods || {};
+  for (const k of ['hit', 'dmg', 'def']) if (m[k]) out.push(`${sg(m[k])} ${k === 'dmg' ? 'damage' : k === 'def' ? 'DEF' : 'to hit'}`);
+  for (const k of STATS) if (m[k]) out.push(`${sg(m[k])} ${S3[k]}`);
+  if (m.hp) out.push(`${sg(m.hp)} HP`);
+  if (m.mp) out.push(`${sg(m.mp)} mana`);
+  if (m.el) out.push(`+${m.el.d} ${m.el.t}`);
+  if (m.leech) out.push('drinks life');
+  if (m.venom) out.push('envenoms');
+  if (m.res) out.push(`halves ${m.res.join('/')}`);
+  const req = Object.entries(b.req || {}).map(([k, v]) => `${S3[k]} ${v}`).join(', ');
+  if (req) out.push(meets(b.req) ? `needs ${req}` : `<span class="r">needs ${req}</span>`);
+  return out.join('; ');
+}
+const iname = it => `<span class="${base(it).uniq ? 'o' : base(it).kind === 'bane' ? 'm' : Object.keys(it.mods || {}).length && GEAR.includes(base(it).kind) && it.name !== base(it).n ? 'b' : ''}">${it.name}</span>${it.qty > 1 ? ` x${it.qty}` : ''}`;
+function give(it, quiet) {
+  const p = G.p, b = base(it);
+  const stack = !GEAR.includes(b.kind) && p.inv.find(o => o.k === it.k);
+  if (stack) stack.qty = (stack.qty || 1) + (it.qty || 1); else p.inv.push(it);
+  if (!quiet) say(`You take: ${iname({ ...it, qty: 1 })} <span class="d">(${idesc(it)})</span>`, 'gold');
+}
+function take(it) {                           // one of a stack, or the thing itself
+  const p = G.p;
+  if (it.qty > 1) { it.qty--; return; }
+  const i = p.inv.indexOf(it);
+  if (i >= 0) p.inv.splice(i, 1);
+}
+const hasBane = () => G.p.inv.some(it => base(it).boss === G.boss);
+function tierRange(d) { return [Math.max(1, d - 2), Math.min(4, d)]; }
+function pickGear(kind, d) {
+  const [lo, hi] = tierRange(d);
+  const pool = Object.keys(ITEMS).filter(k => ITEMS[k].kind === kind && !ITEMS[k].uniq && ITEMS[k].tier >= lo && ITEMS[k].tier <= hi);
+  return pickOne(pool.length ? pool : Object.keys(ITEMS).filter(k => ITEMS[k].kind === kind && !ITEMS[k].uniq));
+}
+function pickSpellItem(kind, d) {
+  const hi = Math.min(4, d + (kind === 'scroll' ? 1 : 0));
+  return pickOne(Object.keys(ITEMS).filter(k => ITEMS[k].kind === kind && ITEMS[k].tier <= hi && ITEMS[k].tier >= hi - 2));
+}
+function loot(d, rich = 0) {
+  if (d >= 2 && chance(0.03 + rich * 0.12)) return mk(pickOne(UNIQUES));
+  const r = random();
+  if (r < 0.4) return mk(wpick(SUNDRIES.filter(s => d >= s[2] && d <= s[3])));
+  if (r < 0.5) return mk(pickSpellItem('scroll', d));
+  if (r < 0.57) return mk(pickSpellItem('tome', d));
+  const q = chance(0.08 + 0.03 * d + rich / 2) ? 2 : chance(0.3 + 0.06 * d + rich) ? 1 : 0;
+  if (r < 0.66) return mk(chance(0.5) ? 'ring' : 'amulet', d, q);
+  return mk(pickGear(wpick([['weapon', 45], ['armor', 35], ['shield', 20]]), d), d, q);
+}
+function mkShop(level, small) {
+  const stock = [];
+  const sundries = small ? ['minor', 'heal', 'mana', 'antidote', 'bandage', 'holy', 'fire', 'smoke', 'recall'] : ['minor', 'heal', 'greater', 'mana', 'gmana', 'antidote', 'bandage', 'ration', 'holy', 'fire', 'smoke', 'whet', 'knives', 'fury', 'bark', 'skey', 'recall'];
+  for (const k of sundries) {
+    if ((k === 'heal' && level < 2) || (k === 'greater' && level < 4) || (k === 'gmana' && level < 3)) continue;
+    stock.push({ ...mk(k), inf: true });
+  }
+  const d = Math.min(FLOORS, level + 1);
+  for (let i = 0; i < (small ? 2 : 4); i++) stock.push(mk(pickGear('weapon', d), d, chance(0.4) ? 1 : 0));
+  for (let i = 0; i < (small ? 1 : 3); i++) stock.push(mk(pickGear('armor', d), d, chance(0.4) ? 1 : 0));
+  stock.push(mk(pickGear('shield', d), d, chance(0.3) ? 1 : 0));
+  stock.push(mk(chance(0.5) ? 'ring' : 'amulet', d, 1));
+  for (let i = 0; i < (small ? 1 : 3); i++) { const k = pickSpellItem('tome', d); if (!stock.some(s => s.k === k)) stock.push(mk(k)); }
+  for (let i = 0; i < 2; i++) { const k = pickSpellItem('scroll', d); if (!stock.some(s => s.k === k)) stock.push({ ...mk(k), inf: true }); }
+  return stock;
+}
+function equip(it) {
+  const p = G.p, b = base(it), slot = b.kind;
+  if (!meets(b.req)) { say(`<span class="r">You lack the ${Object.keys(b.req).filter(k => stat(k) < b.req[k]).map(k => SN[k]).join(' and ')} to use the ${it.name}.</span>`, 'bad'); return; }
+  if (slot === 'shield' && p.eq.weapon && base(p.eq.weapon).hands === 2) { say(`<span class="r">Your ${p.eq.weapon.name} needs both hands.</span>`, 'bad'); return; }
+  if (slot === 'weapon' && b.hands === 2 && p.eq.shield) { p.inv.push(p.eq.shield); p.eq.shield = null; say('You sling your shield to free both hands.'); }
+  take(it);
+  if (p.eq[slot]) p.inv.push(p.eq[slot]);
+  p.eq[slot] = it;
+  clampVitals();
+  say(`You ready the ${iname(it)}.`, 'door');
+}
+function inventory(back, cur = 0) {
+  const p = G.p, opts = [];
+  for (const slot of GEAR) if (p.eq[slot]) { const it = p.eq[slot]; opts.push({ label: `<span class="g">[worn]</span> ${iname(it)}`, hint: idesc(it), fn: () => itemMenu(it, back, true) }); }
+  for (const it of p.inv) opts.push({ label: iname(it), hint: idesc(it), fn: () => itemMenu(it, back, false) });
+  opts.push(backOpt(back));
+  menu(`PACK — ${p.gold} gold`, opts, cur);
+}
+function itemMenu(it, back, worn) {
+  const b = base(it), again = () => inventory(back), opts = [];
+  if (worn) opts.push({ label: 'Take it off', fn: () => { G.p.eq[b.kind] = null; G.p.inv.push(it); clampVitals(); again(); } });
+  else if (GEAR.includes(b.kind)) opts.push({ label: 'Equip', hint: G.p.eq[b.kind] ? `replaces ${G.p.eq[b.kind].name}` : '', fn: () => { equip(it); again(); } });
+  else if (b.kind === 'tome') opts.push({ label: 'Study it', hint: b.d, fn: () => { learn(it); again(); } });
+  else if (b.kind === 'use' && !['fire', 'smoke', 'knives', 'fury', 'bark', 'skey'].includes(b.fx)) opts.push({ label: 'Use it', hint: b.d, fn: () => { if (useItem(it) !== 'left') again(); } });
+  if (!worn && b.kind !== 'bane') opts.push({ label: 'Throw it away', fn: () => { take(it); say(`You leave the ${it.name} in the dark.`); again(); } });
+  opts.push(backOpt(again));
+  menu(it.name.toUpperCase(), opts);
+}
+function learn(it) {
+  const p = G.p, k = base(it).spell, s = SPELLS[k];
+  if (p.spells.includes(k)) return say('You already know every word of it.');
+  if (stat('mag') < s.req) return say(`<span class="r">The letters swim. You need Magic ${s.req} to hold ${s.n} in your head.</span>`, 'bad');
+  take(it); p.spells.push(k);
+  say(`<span class="c">The tome crumbles to ash as its last word enters you. You have learned ${s.n}.</span>`, 'spell');
+}
+// Returns true when the item was used up (a turn, in a fight), 'left' when the hero has gone elsewhere.
+function useItem(it) {
+  const p = G.p, b = base(it), e = C && target();
+  const used = () => { take(it); return true; };
+  switch (b.fx) {
+    case 'heal': say(`You drain the ${it.name}. <span class="g">+${heal(dice(b.dice))} HP</span>`, 'heal'); return used();
+    case 'mana': say(`You drain the ${it.name}. <span class="c">+${mana(dice(b.dice))} mana</span>`, 'heal'); return used();
+    case 'antidote': p.st.poison = 0; say('<span class="g">The bitter draught burns the poison out of you.</span>', 'heal'); return used();
+    case 'bandage': if (C) C.pst.bleed = 0; say(`You bind your wounds. <span class="g">+${heal(dice('1d6+2'))} HP</span>`, 'heal'); return used();
+    case 'ration': if (C) { say('No time to eat.'); return false; } say(`You chew something grey and salty. <span class="g">+${heal(dice('1d8+2'))} HP</span>`, 'heal'); return used();
+    case 'holy':
+      if (C && e.tags.some(t => t === 'undead' || t === 'demon')) { const [n, note] = hitEnemy(e, dice('3d8'), 'holy'); say(`The vial bursts on ${e.name}; it shrieks and smokes. <b>${n}</b> holy damage${note}`, 'hit'); return used(); }
+      if (!p.st.curse) { say('The water is only water to you now. Save it.'); return false; }
+      p.st.curse = 0; say('<span class="g">You drink. Something that had its hand on your shoulder lets go.</span>', 'heal'); return used();
+    case 'fire': if (!C) return false;
+      say('You hurl the flask. It bursts in a sheet of flame!', 'crit');
+      for (const x of living()) { const [n, note] = hitEnemy(x, dice('3d6'), 'fire'); x.st.burn = 2; say(`  ${x.name} burns for <b>${n}</b>${note}`); }
+      return used();
+    case 'smoke': if (!C) return false;
+      if (C.boss) { say('<span class="r">There is nowhere to run from this.</span>', 'bad'); return false; }
+      take(it); say('The bomb bursts in choking grey. You are gone before it clears.', 'miss'); escape(); return 'left';
+    case 'whet': p.whet = 3; say('You put a wicked edge on your weapon. <span class="g">+2 damage for 3 fights.</span>'); return used();
+    case 'knives': if (!C) return false; {
+      const R = roll(mod('dex') + prof() + pmod(), e.def);
+      if (R.ok) { const [n, note] = hitEnemy(e, dice('2d4', R.r === 20 ? 2 : 1) + mod('dex'), 'pierce'); say(`Your knives find ${e.name} ${R.txt} — <b>${n}</b> damage${note}`, 'hit', 200, { r: R.r, ok: true, label: 'thrown knives' }); }
+      else say(`Your knives clatter into the dark ${R.txt}`, 'miss', 200, { r: R.r, ok: false, label: 'thrown knives' });
+      return used(); }
+    case 'fury': if (!C) return false; C.b.fury = 1; say('<span class="o">Red heat floods your limbs. +2 to hit and damage.</span>', 'spell'); return used();
+    case 'bark': if (!C) return false; C.b.bark = 1; say('<span class="o">Your skin goes grey and hard. +3 defence.</span>', 'spell'); return used();
+    case 'elixir': p.base[b.stat]++; clampVitals(); say(`<span class="y">It tastes of iron and lightning. Your ${SN[b.stat]} is permanently greater.</span>`, 'level'); return used();
+    case 'recall':
+      if (C) { say('The rune will not hold with blood in the air.'); return false; }
+      if (G.scene !== 'dungeon') { say('You are already as far from the Hollow as the rune can take you.'); return false; }
+      take(it); G.recall = true;
+      say('The scroll burns blue. A door of light opens onto firelight and the smell of stale beer.', 'spell');
+      arriveTavern(); return 'left';
+  }
+  return false;
+}
+
+// ----------------------------------------------------------------------------- monsters and fights
+function spawn(k, d, champ) {
+  const b = BEASTS[k], e = JSON.parse(JSON.stringify(b));
+  const up = Math.max(0, d - b.tier);
+  Object.assign(e, { k, name: b.n, st: {}, t: 0 });
+  if (!b.boss) { e.hp = Math.round(b.hp * (1 + 0.15 * up) * (0.9 + random() * 0.2)); e.atk += Math.min(up, 1) - (b.tier >= 2 ? 1 : 0); }
+  if (champ) {
+    const c = pickOne(CHAMPS);
+    c.f(e);
+    e.hp = Math.round(e.hp * 1.5); e.xp *= 2; e.champ = true;
+    e.name = `${c.n} ${b.n}`;
+  }
+  e.max = e.hp;
+  return e;
+}
+function mkGroup(d, champ) {
+  const top = Math.min(4, d), aff = BOSSES[G.boss].affinity;
+  const pool = lo => Object.keys(BEASTS).filter(k => !BEASTS[k].special && BEASTS[k].tier <= top && BEASTS[k].tier >= lo)
+    .map(k => [k, (BEASTS[k].tier === top ? 2 : 1) * (BEASTS[k].tags.some(t => aff.includes(t)) ? 2.5 : 1)]);
+  let n = 1;
+  if (!champ && chance(0.18 + 0.07 * d)) n = 2;
+  if (!champ && d >= 3 && chance(0.12)) n = 3;
+  const group = [];
+  if (n === 1) group.push(spawn(wpick(pool(Math.max(1, top - 1))), d, champ || chance(0.04 + 0.03 * d)));
+  else {
+    const low = Object.keys(BEASTS).filter(k => !BEASTS[k].special && BEASTS[k].tier === Math.max(1, top - 1)).map(k => [k, BEASTS[k].tags.some(t => aff.includes(t)) ? 2.5 : 1]);
+    const kind = wpick(low);
+    for (let i = 0; i < n; i++) { const e = spawn(chance(0.7) ? kind : wpick(low), Math.max(1, d - 1)); if (d === 1) e.hp = e.max = Math.max(3, Math.round(e.hp * 0.75)); group.push(e); }
+  }
+  const seen = {};
+  for (const e of group) seen[e.name] = (seen[e.name] || 0) + 1;
+  const count = {};
+  for (const e of group) if (seen[e.name] > 1) { count[e.name] = (count[e.name] || 0) + 1; e.name += ' ' + 'ABC'[count[e.name] - 1]; }
+  return group;
+}
+const living = () => (C ? C.en.filter(e => !e.dead) : []);
+function target() { const l = living(); if (!l.includes(C.en[C.tgt])) C.tgt = C.en.indexOf(l[0]); return C.en[C.tgt]; }
+function hitEnemy(e, n, type) {
+  let m = 1;
+  if (e.weak?.includes(type)) m = 1.5;
+  if (e.res?.includes(type)) m = 0.5;
+  n = Math.max(1, Math.round(n * m));
+  e.hp -= n;
+  if (e.st.sleep) e.st.sleep = e.st.stun = 0;          // a blow wakes a sleeper
+  return [n, m > 1 ? ' <span class="y">(it shrieks — a weakness!)</span>' : m < 1 ? ' <span class="d">(resisted)</span>' : ''];
+}
+function reap() {
+  for (const e of C.en) {
+    if (e.dead || e.hp > 0) continue;
+    if (e.boss === 'lich' && !e.risen) {
+      e.risen = true;
+      if (hasBane()) say('<span class="m">Vhorza\'s bones begin to knit — and the Cracked Phylactery in your pack splits with a scream. Nothing holds her here now.</span>', 'crit', 300);
+      else { e.hp = Math.round(e.max * 0.5); e.st = {}; say('<span class="r">The Queen\'s bones scatter... then skitter back together. Somewhere, her phylactery still beats. She RISES.</span>', 'boss', 400); continue; }
+    }
+    e.dead = true; e.hp = 0;
+    C.xp += e.xp; C.slain.push(e);
+    say(`<span class="g">${e.name} ${e.tags.includes('undead') ? 'collapses and is still' : e.tags.includes('aberration') ? 'unravels into slime' : 'dies'}.</span>`, 'crit', 200);
+  }
+}
+function roomFight(r, o = {}) {
+  startCombat(r.en.filter(e => !e.dead), { ...o, room: r, boss: r.type === 'boss', onWin: () => { r.en = null; postFight(r); } });
+}
+function startCombat(en, o = {}) {
+  C = { en, tgt: 0, round: 1, b: {}, pst: {}, cd: 0, def: false, xp: 0, slain: [], ...o };
+  $('where').textContent = C.boss ? 'DOOM.EXE' : 'FIGHT.EXE';
+  if (o.drop) { C.b.drop = 1; say('<span class="g">They have not seen you. Your first blow lands at +4.</span>'); }
+  if (o.ambush) { say('<span class="r">They are on you before you can raise your guard!</span>', 'bad', 200); enemiesAct(); endOfRound(); } else combatMenu();
+}
+function combatMenu(cur = 0) {
+  if (G.dead) return menu();
+  const p = G.p;
+  if (!living().length) return winCombat();
+  if (C.pst.stun > 0) { C.pst.stun--; say('<span class="r">Your limbs will not answer you. You lose your turn!</span>', 'bad'); return menu('HELPLESS', [{ label: 'Struggle...', fn: afterPlayer }]); }
+  if ((p.st.madness || 0) >= 4 && chance(0.2)) { say('<span class="m">You are laughing. You cannot remember why you were holding a weapon. The turn is lost.</span>', 'bad'); return menu('GIBBERING', [{ label: 'Claw your way back to yourself...', fn: afterPlayer }]); }
+  C.def = false;
+  const e = target(), w = weapon(), t = TALENTS[CLASSES[p.cls].talent], many = living().length > 1;
+  const toHit = mod(w.stat) + prof() + gear('hit') + pmod() + (C.b.drop ? 4 : 0) + (C.b.fury ? 2 : 0) - (C.pst.chill ? 2 : 0);
+  const dc = 10 + Math.max(...living().map(x => x.tier)) + Math.floor(G.depth / 2);
+  menu(`ROUND ${C.round} — ${e.name.toUpperCase()}`, [
+    { label: `Attack with ${w.n}`, hint: `d20${sg(toHit)} vs DEF ${e.def - (e.st.weak ? 2 : 0)}, ${w.dice}${sg(mod(w.stat) + gear('dmg'))} ${w.type}`, fn: () => { playerAttack(); if (C.b.haste) playerAttack({ extra: true }); afterPlayer(); } },
+    { label: t.n, hint: C.cd > 0 ? `ready in ${C.cd}` : t.d, off: C.cd > 0, fn: () => { talent(); afterPlayer(); } },
+    { label: 'Cast a spell', hint: p.spells.length ? `${p.mp} mana` : 'you know none', off: !p.spells.length, fn: () => spellMenu(true, () => combatMenu(2)) },
+    { label: 'Use an item', fn: () => combatItems() },
+    { label: 'Defend', hint: '+4 DEF, +2 saves, halves crushing blows and breath', fn: () => { C.def = true; say('You set your feet and raise your guard.'); afterPlayer(); } },
+    many && { label: 'Switch target', hint: living().map(x => x.name).join(', '), fn: () => { const l = living(); C.tgt = C.en.indexOf(l[(l.indexOf(e) + 1) % l.length]); combatMenu(5); } },
+    { label: 'Flee', hint: C.boss ? 'there is no way out' : `DEX DC ${dc}; fail and they strike freely`, off: C.boss, fn: () => {
+      if (check('dex', dc, 'You break for the door')) { say('You tear free and run until the sounds fade.'); return escape(); }
+      say('<span class="r">They cut you off!</span>'); afterPlayer();
+    } },
+  ], cur);
+}
+function weapon() {
+  const it = G.p.eq.weapon;
+  return it ? { ...base(it), n: it.name, mods: it.mods || {} } : { n: 'bare fists', dice: '1d3', stat: 'str', type: 'blunt', mods: {} };
+}
+function playerAttack(o = {}) {
+  const e = target(), p = G.p, w = weapon();
+  if (!e) return;
+  const bonus = mod(w.stat) + prof() + gear('hit') + pmod() + (o.hit || 0) + (C.b.drop ? 4 : 0) + (C.b.fury ? 2 : 0) - (C.pst.chill ? 2 : 0);
+  C.b.drop = 0;
+  const R = roll(bonus, e.def - (e.st.weak ? 2 : 0) - (e.st.stun ? 2 : 0));
+  const crit = R.r >= Math.min(o.crit || 20, w.crit || 20) && R.ok;
+  const label = o.label || (o.extra ? 'quickened strike' : 'attack');
+  if (!R.ok) return say(`${R.r === 1 ? '<span class="r">You stumble —</span> your' : 'Your'} ${o.label ? o.label.toLowerCase() : 'blow'} misses ${e.name} ${R.txt}`, 'miss', 220, { r: R.r, ok: false, label });
+  let d = dice(w.dice, (crit ? 2 : 1) * (o.mult || 1)) + mod(w.stat) + gear('dmg') + (p.whet > 0 ? 2 : 0) + (C.b.fury ? 2 : 0);
+  if (e.boss === 'dragon' && hasBane()) d += dice('2d6');
+  const [n, note] = hitEnemy(e, d, w.type);
+  let total = n, extra = '';
+  for (const it of eqList()) if (it.mods?.el) { const [x] = hitEnemy(e, dice(it.mods.el.d), it.mods.el.t); total += x; extra += ` <span class="o">+${x} ${it.mods.el.t}</span>`; }
+  say(`${crit ? '<span class="y">CRITICAL!</span> ' : ''}You ${VERBS[w.type] || 'strike'} ${e.name} ${R.txt} — <b>${n}</b> damage${extra}${note}`, crit ? 'crit' : 'hit', 220, { r: R.r, ok: true, crit, label });
+  if (w.mods.leech) { const h = heal(Math.ceil(total * 0.2)); if (h) say(`  <span class="g">Your weapon drinks. +${h} HP</span>`); }
+  if (w.mods.venom && e.hp > 0 && chance(0.4)) { e.st.poison = 3; say(`  <span class="g">${e.name} is poisoned.</span>`); }
+}
+function talent() {
+  const p = G.p, k = CLASSES[p.cls].talent;
+  C.cd = TALENTS[k].cd + 1;
+  if (k === 'cleave') playerAttack({ hit: -2, mult: 2, label: 'Cleaving Blow' });
+  if (k === 'backstab') playerAttack({ hit: 4, crit: 16, label: 'Backstab' });
+  if (k === 'focus') say(`You close your eyes and pull. <span class="c">+${mana(dice('1d6') + p.level)} mana</span>`, 'spell');
+  if (k === 'prayer') say(`You gasp out a prayer you no longer believe. Something answers anyway. <span class="g">+${heal(dice('1d8') + 2 * p.level)} HP</span>`, 'heal');
+}
+function combatItems() {
+  const opts = G.p.inv.filter(it => base(it).kind === 'use' && !['skey', 'ration', 'recall', 'elixir', 'whet'].includes(base(it).fx) || base(it).kind === 'scroll')
+    .map(it => ({ label: iname(it), hint: base(it).d, fn: () => {
+      if (base(it).kind === 'scroll') { take(it); say(`You read the ${it.name}; the words burn off the page.`); const r = cast(base(it).spell, true); if (r !== 'left') afterPlayer(); return; }
+      const r = useItem(it);
+      if (r === true) afterPlayer(); else if (r !== 'left') combatMenu(3);
+    } }));
+  opts.push(backOpt(() => combatMenu(3)));
+  menu('USE WHAT?', opts);
+}
+function afterPlayer() {
+  if (!C) return;
+  reap();
+  if (!living().length) return winCombat();
+  enemiesAct();
+  endOfRound();
+}
+function endOfRound() {
+  const p = G.p, s = C.pst;
+  if (G.dead) return menu();
+  if (s.bleed > 0) { s.bleed--; say(`<span class="r">You bleed for ${hurt(dice('1d4'), null, 'blood loss')}.</span>`); }
+  if (s.burn > 0) { s.burn--; say(`<span class="o">You burn for ${hurt(dice('1d4'), 'fire', 'fire')}.</span>`); }
+  if (p.st.poison > 0) { p.st.poison--; say(`<span class="g">Poison gnaws you for ${hurt(ri(1, 2) + (G.depth >> 1), null, 'poison')}.</span>`); }
+  if (s.chill > 0) s.chill--;
+  if (C.b.haste > 0) C.b.haste--;
+  C.cd = Math.max(0, C.cd - 1);
+  C.round++;
+  reap();
+  combatMenu();
+}
+function escape() {
+  const en = C.en;
+  for (const e of en) { e.st = {}; e.wind = false; }
+  C = null;
+  G.pos = G.prev;
+  explore();
+}
+function winCombat() {
+  const p = G.p, c = C, d = Math.max(1, G.depth);
+  C = null;
+  let gold = 0;
+  for (const e of c.slain) gold += e.boss ? 400 : ri(e.tier * 2, e.tier * 7) * (e.tags.includes('humanoid') ? 2 : 1) * (e.champ ? 3 : 1);
+  if (p.whet > 0) p.whet--;
+  p.kills += c.slain.length;
+  say(`<span class="y">Victory. +${c.xp} XP, +${gold} gold.</span>`, 'gold', 200);
+  p.gold += gold;
+  for (const e of c.slain) if (!e.boss && e.xp && chance(e.champ ? 1 : 0.36)) give(loot(d, e.champ ? 0.25 : 0));
+  gainXP(c.xp);
+  c.onWin();
+}
+
+// What happens to you when a blow lands.
+function rider(k, e, dmg) {
+  const p = G.p, dc = 10 + e.tier + (e.boss ? 1 : 0);
+  switch (k) {
+    case 'poison': if (check('vit', dc, 'Venom in the wound')) return; p.st.poison = Math.max(p.st.poison || 0, 4); return say('  <span class="g">You are poisoned.</span>');
+    case 'bleed': C.pst.bleed = 3; return say('  <span class="r">The wound will not close. You are bleeding.</span>');
+    case 'burn': C.pst.burn = 2; return say('  <span class="o">Your clothes catch. You are burning.</span>');
+    case 'stun': if (check('vit', dc, 'Numbness spreads from the wound')) return; C.pst.stun = 1; return say('  <span class="r">You are paralysed!</span>');
+    case 'drain': { const h = Math.min(e.max - e.hp, Math.ceil(dmg / 2)); if (h > 0) { e.hp += h; say(`  <span class="m">${e.name} feeds on your warmth, healing ${h}.</span>`); } return; }
+    case 'curse': if (p.st.curse || check('mag', dc, 'A curse coils around you')) return; p.st.curse = 1; return say('  <span class="m">You are CURSED: -2 to every roll until it is lifted.</span>', 'bad');
+    case 'corrode': C.pst.corrode = Math.min(3, (C.pst.corrode || 0) + 1); return say('  <span class="o">Acid pits your armour. -1 defence this fight.</span>');
+    case 'manaburn': { const n = Math.min(p.mp, ri(2, 6)); if (n) { p.mp -= n; say(`  <span class="m">${n} mana is sucked out of you.</span>`); } return; }
+    case 'madness': if (check('mag', dc - (hasBane() && G.boss === 'spawn' ? 4 : 0), 'Something pries at your mind')) return; p.st.madness = Math.min(5, (p.st.madness || 0) + 1); return say(`  <span class="m">Your mind buckles. MADNESS ${p.st.madness}: -${p.st.madness} to every roll.</span>`, 'bad');
+    case 'weak': C.pst.chill = 3; return say('  <span class="b">Your arms go leaden. -2 to hit for a while.</span>');
+  }
+}
+function enemyAttack(e, o = {}) {
+  if (G.dead) return false;
+  const atk = e.atk - (e.st.chill ? 2 : 0) - (e.st.weak ? 3 : 0), r = ri(1, 20), def = pDEF();
+  const txt = `<span class="d">[d20: ${r}${sg(atk)} = ${r + atk} vs DEF ${def}]</span>`, verb = o.verb || e.verb || 'attacks';
+  if (r === 1 || (r !== 20 && r + atk < def)) { say(`${e.name} ${verb} ${txt} — <span class="g">and misses.</span>`, 'miss', 180); return false; }
+  let d = dice(o.dmg || e.dmg, r === 20 ? 2 : 1) * (o.mult || 1);
+  if (o.heavy && C.def) d /= 2;
+  const n = hurt(d, o.type || e.dtype, e.name);
+  say(`${r === 20 ? '<span class="r">A SAVAGE HIT!</span> ' : ''}${e.name} ${verb} ${txt} — <span class="r"><b>${n}</b> damage${o.heavy && C.def ? ' (braced)' : ''}</span>`, 'hurt', 200);
+  if (!G.dead) for (const [k, pr] of Object.entries({ ...e.on, ...o.on })) if (!G.dead && chance(pr)) rider(k, e, n);
+  return true;
+}
+function breath(e, spec, dc, type, text) {
+  say(`<span class="o">${text}</span>`, 'boss', 250);
+  let d = dice(spec);
+  if (check('dex', dc, 'You dive for cover')) d /= 2;
+  if (C.def) d /= 2;
+  say(`<span class="r">You take <b>${hurt(d, type, e.name)}</b> ${type} damage${C.def ? ' behind your guard' : ''}.</span>`, 'hurt', 200);
+  if (!G.dead && !C.def && type === 'fire' && chance(0.5)) rider('burn', e);
+}
+function enemiesAct() {
+  for (const e of [...C.en]) {
+    if (G.dead) return;
+    if (e.dead || e.hp <= 0) continue;
+    if (e.st.burn > 0) { e.st.burn--; const [n] = hitEnemy(e, dice('1d6') + 1, 'fire'); say(`<span class="o">${e.name} burns for ${n}.</span>`); }
+    if (e.st.poison > 0) { e.st.poison--; const [n] = hitEnemy(e, dice('1d6'), 'poison'); say(`<span class="g">${e.name} retches; poison deals ${n}.</span>`); }
+    if (e.hp <= 0) continue;
+    if (e.regen && e.hp < e.max && !e.st.burn && !(e.boss === 'spawn' && hasBane())) { const h = Math.min(e.regen, e.max - e.hp); e.hp += h; say(`<span class="m">${e.name}'s wounds crawl shut. +${h}</span>`); }
+    if (e.st.stun > 0) { e.st.stun--; say(`<span class="d">${e.name} ${e.st.sleep ? 'sleeps on' : 'reels, helpless'}.</span>`); if (!e.st.stun) e.st.sleep = 0; continue; }
+    e.t++;
+    if (e.boss) bossAct(e);
+    else if (e.wind) { e.wind = false; enemyAttack(e, { mult: 2, heavy: true, verb: 'brings down a CRUSHING blow' }); }
+    else if (e.heavy && e.t % 3 === 0) { e.wind = true; say(`<span class="y">${e.name} hauls its weapon high. Something terrible is coming — brace for it!</span>`, 'bad', 200); }
+    else if (e.breath && e.t % 3 === 0) breath(e, e.breath, 11 + e.tier, 'fire', `${e.name} spits a jet of flame!`);
+    else if (e.wail && chance(0.35)) {
+      say(`<span class="m">${e.name} opens its mouth and WAILS.</span>`, 'boss', 250);
+      if (!check('mag', 15, 'You clamp your hands over your ears')) { C.pst.stun = 1; say(`<span class="r">The sound stops your heart for a beat. ${hurt(dice('2d6'), 'shadow', e.name)} damage, and you are frozen in terror.</span>`, 'hurt'); }
+    } else { enemyAttack(e); if (e.dbl) enemyAttack(e, { verb: 'strikes again' }); }
+    if (e.st.chill > 0) e.st.chill--;
+    if (e.st.weak > 0) e.st.weak--;
+  }
+}
+function bossAct(e) {
+  const p = G.p, bane = hasBane();
+  if (e.boss === 'necro') {
+    const thralls = living().filter(x => x.k === 'bonethrall');
+    if (e.hp < e.max / 2 && thralls.length && !e.pact) {
+      e.pact = true;
+      for (const t of thralls) { t.dead = true; t.hp = 0; }
+      e.hp = Math.min(e.max, e.hp + 18 * thralls.length);
+      return say(`<span class="m">"Return what I lent you." Malachar's thralls burst into dust and he drinks it in, healing ${18 * thralls.length}.</span>`, 'boss', 300);
+    }
+    if (e.t % 3 === 1 && thralls.length < 2) {
+      if (bane) return say('<span class="g">Malachar gestures at the bones on the floor. The grave-salt in your pack hisses — and the dead stay dead. He snarls.</span>', 'spell', 250);
+      C.en.push(spawn('bonethrall', 5));
+      C.en.at(-1).name += ' ' + ('ABCDEFGH'[C.en.length - 2] || 'Z');
+      return say('<span class="m">Malachar crooks a finger. Bones rattle together and stand: a Bone Thrall joins the fight.</span>', 'boss', 300);
+    }
+    if (chance(0.45)) {
+      say('<span class="m">Malachar flings a spear of splintered bone!</span>', 'spell', 200);
+      let d = dice('3d8');
+      if (check('dex', 15, 'You twist aside')) d /= 2;
+      return say(`<span class="r">It punches through you for <b>${hurt(d, 'shadow', e.name)}</b>.</span>`, 'hurt');
+    }
+    return enemyAttack(e, { on: { drain: 1 } });
+  }
+  if (e.boss === 'lich') {
+    if (e.t % 4 === 3) {
+      say('<span class="b">Vhorza speaks a word that was old when the abbey was built. The air turns to glass.</span>', 'boss', 250);
+      if (check('vit', 16, 'Your heart fights the cold')) return say('You stagger, but your blood keeps moving.');
+      C.pst.stun = 1;
+      return say(`<span class="r">Your soul freezes in your chest: <b>${hurt(dice('2d6'), 'frost', e.name)}</b> damage, and you cannot move.</span>`, 'hurt');
+    }
+    if (e.hp < e.max * 0.4 && !p.st.curse && chance(0.4)) { say('<span class="m">"Wither," says the Queen.</span>', 'spell'); return rider('curse', e); }
+    return enemyAttack(e, { on: { weak: 0.5 } });
+  }
+  if (e.boss === 'dragon') {
+    if (e.t % 4 === 2) return say('<span class="y">Ossgrath rears back. Furnace-light climbs his throat, and the gold at your feet begins to run. RAISE YOUR GUARD!</span>', 'boss', 350);
+    if (e.t % 4 === 3) return breath(e, '6d6', 16, 'fire', 'The world turns white. Ossgrath BREATHES.');
+    enemyAttack(e);
+    return enemyAttack(e, { dmg: '1d8+2', verb: 'lashes his tail across you', on: { bleed: 0.3 } });
+  }
+  if (e.boss === 'spawn') {
+    if (e.t % 3 === 0) {
+      say('<span class="m">A hundred eyes open at once, and every one of them knows you.</span>', 'boss', 300);
+      if (check('mag', bane ? 11 : 15, bane ? 'The Sigil burns cold against your chest' : 'You try to look away')) return say('You tear your gaze free.');
+      p.st.madness = Math.min(5, (p.st.madness || 0) + 1);
+      return say(`<span class="r">You understand something no one should: <b>${hurt(dice('2d6'), 'shadow', e.name)}</b> damage. MADNESS ${p.st.madness}: -${p.st.madness} to every roll.</span>`, 'hurt');
+    }
+    enemyAttack(e, { on: { bleed: 0.2 } });
+    return enemyAttack(e, { verb: 'coils a second limb around you', on: { corrode: 0.25 } });
+  }
+}
+
+// ----------------------------------------------------------------------------- sorcery
+function spellMenu(inFight, back) {
+  const p = G.p;
+  const opts = p.spells.map(k => { const s = SPELLS[k]; return { label: `${s.n} <span class="c">(${s.cost})</span>`, hint: s.d, off: p.mp < s.cost || (!inFight && !s.out),
+    fn: () => { const r = cast(k); if (r === 'left') return; if (inFight) afterPlayer(); else back(); } }; });
+  opts.push(backOpt(back));
+  menu(`SPELLBOOK — ${p.mp}/${maxMP()} mana`, opts);
+}
+function cast(k, free) {
+  const p = G.p, s = SPELLS[k], Mg = mod('mag'), bonus = Mg + prof() + pmod() + (free ? 2 : 0);
+  if (!free) p.mp -= s.cost;
+  const e = C && target();
+  // One spell roll against a foe's ward; returns the damage dealt, or 0 on a miss.
+  const strike = (x, spec, type, o = {}) => {
+    const R = o.sure ? { r: 10, ok: true, txt: '' } : roll(bonus, x.ward - (x.st.weak ? 2 : 0));
+    const die = o.sure ? undefined : { r: R.r, ok: R.ok, crit: R.r === 20, label: s.n };
+    if (!R.ok) { say(`Your ${s.n} breaks against ${x.name}'s will ${R.txt}`, 'miss', 200, die); return 0; }
+    const [n, note] = hitEnemy(x, (dice(spec, R.r === 20 ? 2 : 1) + Mg) * (o.mult || 1), type);
+    say(`${R.r === 20 ? '<span class="y">CRITICAL!</span> ' : ''}${s.n} ${o.verb || 'strikes'} ${x.name} ${R.txt} — <b>${n}</b> ${type} damage${note}`, 'spell', 200, die);
+    return n;
+  };
+  const unholy = x => x.tags.some(t => ['undead', 'demon', 'aberration'].includes(t));
+  switch (k) {
+    case 'firebolt': if (strike(e, '1d10', 'fire', { verb: 'sears' }) && e.hp > 0 && chance(0.3)) { e.st.burn = 2; say(`  <span class="o">${e.name} is burning.</span>`); } break;
+    case 'frost': if (strike(e, '1d8', 'frost', { verb: 'pierces' }) && e.hp > 0) { e.st.chill = 3; say(`  <span class="b">${e.name} slows, rimed with ice.</span>`); } break;
+    case 'mend': say(`Flesh crawls and knits. <span class="g">+${heal(dice('2d6') + 2 * Math.max(0, Mg))} HP</span>`, 'heal'); break;
+    case 'bless': C.b.bless = 1; say('<span class="y">A thin gold light settles on you. +2 to all your rolls.</span>', 'spell'); break;
+    case 'hex': { const R = roll(bonus, e.ward); if (R.ok) { e.st.weak = 4; say(`You name ${e.name}'s death aloud ${R.txt}. <span class="m">It falters: -3 attack, -2 defence.</span>`, 'spell', 200, { r: R.r, ok: true, label: s.n }); } else say(`The hex slides off ${e.name} ${R.txt}`, 'miss', 200, { r: R.r, ok: false, label: s.n }); break; }
+    case 'smite': strike(e, '2d6', 'holy', { verb: 'burns' }); break;
+    case 'cure': p.st.poison = p.st.curse = p.st.madness = 0; if (C) C.pst.bleed = C.pst.burn = 0; say('<span class="g">Clean light scours you. Poison, curse and madness lift.</span>', 'heal'); break;
+    case 'sleep': {
+      if (e.boss) { say(`${e.name} does not sleep. It has not slept in a very long time.`, 'bad'); break; }
+      const R = roll(bonus, e.ward);
+      if (R.ok) { e.st.stun = 2; e.st.sleep = 1; e.wind = false; say(`${e.name} sags and sleeps ${R.txt}`, 'spell', 200, { r: R.r, ok: true, label: s.n }); } else say(`${e.name} shakes off your lullaby ${R.txt}`, 'miss', 200, { r: R.r, ok: false, label: s.n });
+      break; }
+    case 'blink':
+      if (C.boss) { say('<span class="r">The spell finds no door out of this place.</span>', 'bad'); break; }
+      say('The world folds. You are somewhere else.', 'spell'); escape(); return 'left';
+    case 'drain': { const n = strike(e, '1d10', 'shadow', { verb: 'drinks from' }); if (n) say(`  <span class="g">Stolen warmth floods you. +${heal(Math.ceil(n / 2))} HP</span>`); break; }
+    case 'stone': C.b.stone = 1; say('<span class="y">Your skin hardens to granite. +4 defence.</span>', 'spell'); break;
+    case 'bolt': strike(e, '3d6', 'shock', { verb: 'cracks into' }); break;
+    case 'venom': say('A green fog boils out of your sleeves.', 'spell'); for (const x of living()) { x.st.poison = 4; say(`  <span class="g">${x.name} chokes on it.</span>`); } break;
+    case 'turn': say('You raise your hand, and it blazes.', 'spell');
+      for (const x of living()) {
+        if (!x.tags.includes('undead')) { say(`  ${x.name} merely squints.`); continue; }
+        const [n, note] = hitEnemy(x, dice('2d6') + Mg, 'holy');
+        if (!x.boss) x.st.stun = 2;
+        say(`  ${x.name} recoils, smoking: <b>${n}</b> holy${note}${x.boss ? '' : ' — and cowers'}`);
+      } break;
+    case 'mshield': C.b.mshield = 1; say('<span class="c">A skin of blue light closes over you. Wounds will cost you mana before blood.</span>', 'spell'); break;
+    case 'fireball': say('A bead of fire leaves your palm, and blooms.', 'crit'); for (const x of living()) if (strike(x, '3d6', 'fire', { verb: 'engulfs' }) && x.hp > 0 && chance(0.4)) x.st.burn = 2; break;
+    case 'spear': strike(e, '3d8', 'shadow', { sure: true, verb: 'impales' }); break;
+    case 'nova': say('Frost explodes outward from your feet.', 'spell'); for (const x of living()) if (strike(x, '2d8', 'frost', { verb: 'rakes' }) && x.hp > 0) { x.st.chill = 3; if (!x.boss && chance(0.3)) { x.st.stun = 1; say(`  <span class="b">${x.name} is frozen solid!</span>`); } } break;
+    case 'haste': C.b.haste = 3; say('<span class="y">The world slows to a crawl around you.</span>', 'spell'); break;
+    case 'banish': if (unholy(e)) strike(e, '4d10', 'holy', { verb: 'tears at' }); else { say(`${e.name} belongs to this world; the spell finds little purchase.`); strike(e, '2d6', 'holy'); } break;
+    case 'chain': say('Lightning leaps from your fingers and goes hunting.', 'crit'); for (const x of living()) strike(x, '4d6', 'shock', { verb: 'arcs through' }); break;
+    case 'meteor': say('You pull a star down through a hundred fathoms of stone.', 'boss', 300); for (const x of living()) if (strike(x, '6d8', 'fire', { verb: 'obliterates' }) && x.hp > 0) x.st.burn = 2; break;
+  }
+  return true;
+}
+
+// ----------------------------------------------------------------------------- the dungeon
+const DIRS = { n: [0, -1, 's', 'north'], e: [1, 0, 'w', 'east'], s: [0, 1, 'n', 'south'], w: [-1, 0, 'e', 'west'] };
+const MAP_W = 7, MAP_H = 5;
+function genFloor(d) {
+  const rooms = [], at = {};
+  const addRoom = (x, y) => { const r = { id: rooms.length, x, y, ex: {}, type: 'empty' }; rooms.push(r); at[x + ',' + y] = r.id; return r; };
+  addRoom(ri(1, MAP_W - 2), ri(1, MAP_H - 2)).type = 'start';
+  const want = 10 + d + ri(0, 2);
+  for (let guard = 0; rooms.length < want && guard < 4000; guard++) {
+    const r = chance(0.55) ? rooms.at(-1) : pickOne(rooms), k = pickOne(['n', 'e', 's', 'w']), [dx, dy, back] = DIRS[k];
+    const x = r.x + dx, y = r.y + dy;
+    if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) continue;
+    const other = at[x + ',' + y];
+    if (other === undefined) { const q = addRoom(x, y); r.ex[k] = q.id; q.ex[back] = r.id; }
+    else if (chance(0.1)) { r.ex[k] = other; rooms[other].ex[back] = r.id; }
+  }
+  // The way on is the room farthest from the way in.
+  const dist = { 0: 0 }, order = [0];
+  for (const id of order) for (const to of Object.values(rooms[id].ex)) if (dist[to] === undefined) { dist[to] = dist[id] + 1; order.push(to); }
+  const far = rooms[order.at(-1)];
+  if (d === FLOORS) { far.type = 'boss'; far.en = [spawn(G.boss, d)]; }
+  else { far.type = 'stairs'; if (d >= 2) far.en = mkGroup(d, true); }
+  const free = () => rooms.filter(r => r.type === 'empty');
+  const place = (type, f) => { const pool = free(); if (!pool.length) return null; const r = (f && pool.filter(f).length ? pickOne(pool.filter(f)) : pickOne(pool)); r.type = type; return r; };
+  const deadEnd = r => Object.keys(r.ex).length === 1;
+  if (d === FLOORS - 1) { const r = place('reliquary', deadEnd); if (r) r.en = mkGroup(d, true); }
+  place('camp');
+  if (d >= 3) place('camp');
+  if (d >= 2) { const r = place('peddler'); if (r) r.shop = mkShop(d, true); }
+  place('treasure', deadEnd);
+  for (const r of free()) {
+    r.type = wpick([['monster', 46], ['treasure', 9], ['trap', 11], ['shrine', 7], ['fountain', 5], ['corpse', 7], ['library', 4], ['prisoner', 4], ['empty', 8]]);
+  }
+  for (const r of rooms) {
+    r.txt = ri(0, 99);
+    if (r.type === 'monster') r.en = mkGroup(d);
+    if (r.type === 'treasure') r.chest = { locked: chance(0.6), trapped: chance(0.25), mimic: d >= 3 && chance(0.1) };
+    if (r.type === 'trap') r.var = pickOne(Object.keys(TRAPS));
+    if (r.type === 'shrine') r.var = chance(0.35) ? 'blood' : 'saint';
+  }
+  return { rooms };
+}
+const room = () => G.floor.rooms[G.pos];
+const depthName = () => (G.depth === FLOORS ? BOSSES[G.boss].lair : DEPTH_NAMES[G.depth]);
+function descend() {
+  G.depth++; G.maxDepth = Math.max(G.maxDepth, G.depth);
+  G.floor = genFloor(G.depth); G.pos = G.prev = 0; G.scene = 'dungeon';
+  say('');
+  say(`<span class="h">######## DEPTH ${G.depth}: ${depthName().toUpperCase()} ########</span>`, 'boss', 400);
+  if (G.depth === FLOORS) say('<span class="m">This is the bottom. Whatever has been killing Vessel\'s End is on this level with you, behind a door of black iron.</span>');
+  if (G.depth === FLOORS - 1) say('<span class="d">Faded frescoes show monks carrying something precious down to a vault on this level.</span>');
+  enterRoom(true);
+}
+function enterRoom(first) {
+  const r = room(), p = G.p;
+  $('where').textContent = `DEPTH${G.depth}.MAP`;
+  const fresh_ = !r.visited;
+  r.visited = true;
+  for (const to of Object.values(r.ex)) G.floor.rooms[to].seen = true;
+  if (fresh_ && !first) {
+    mana(2); heal(1 + (p.level >> 2));
+    if (p.st.poison > 0) { p.st.poison--; say(`<span class="g">The poison in your blood costs you ${hurt(1 + (G.depth >> 2), null, 'poison')} HP.</span>`); if (G.dead) return menu(); }
+  }
+  const texts = ROOM_TEXT[r.type === 'boss' ? 'empty' : r.type];
+  head(ROOM_NAME[r.type].toUpperCase());
+  if (r.type !== 'boss') say((r.type === 'monster' && !r.en ? '<span class="d">The dead things here are still dead.</span> ' : '') + texts[r.txt % texts.length]);
+  if (r.type === 'boss' && r.en) return bossIntro(r);
+  if (r.en?.some(e => !e.dead)) return encounter(r);
+  if (r.type === 'trap' && !r.done) return trapEvent(r);
+  explore();
+}
+function encounter(r) {
+  const en = r.en.filter(e => !e.dead);
+  if (r.type === 'stairs') say('<span class="r">Something has made its den on the stair.</span>');
+  if (r.type === 'reliquary') say('<span class="r">The vault has a keeper.</span>');
+  say(`<span class="r">${en.map(e => e.name).join(', ')}</span> ${en.length > 1 ? 'bar' : 'bars'} your way.`, 'bad', 200);
+  const seen = check('dex', 9 + G.depth, 'You creep forward on the balls of your feet', thief());
+  roomFight(r, seen ? { drop: true } : chance(0.5) ? { ambush: true } : {});
+}
+function bossIntro(r) {
+  const b = BOSSES[G.boss];
+  say('');
+  say(`<span class="m">${b.intro}</span>`, 'boss', 600);
+  if (hasBane()) say(`<span class="g">In your pack, the ${G.p.inv.find(it => base(it).boss === G.boss).name} grows warm.</span>`);
+  roomFight(r);
+}
+function postFight(r) {
+  if (r.type === 'boss') return victory();
+  if (r.chest?.mimic) { r.chest.mimic = false; say('Inside the dead mimic, half-digested, is what it was pretending to guard.'); openChest(r, true); }
+  explore();
+}
+function move(k) {
+  G.prev = G.pos; G.pos = room().ex[k];
+  say(`<span class="d">You go ${DIRS[k][3]}.</span>`, 'door', 120);
+  enterRoom();
+}
+function explore() {
+  if (G.dead) return menu();
+  const r = room(), p = G.p, opts = [];
+  G.scene = 'dungeon';
+  $('where').textContent = `DEPTH${G.depth}.MAP`;
+  save();
+  roomActions(r, opts);
+  for (const k of Object.keys(DIRS)) {
+    if (r.ex[k] === undefined) continue;
+    const t = G.floor.rooms[r.ex[k]];
+    const hint = t.type === 'boss' && t.en ? '<span class="r">a door of black iron; dread seeps from under it</span>' : t.visited ? ROOM_NAME[t.type] + (t.en?.some(e => !e.dead) ? ' <span class="r">(something waits)</span>' : '')
+      : t.type === 'stairs' ? 'unexplored; a cold draught' : 'unexplored';
+    opts.push({ label: `Go ${DIRS[k][3]}`, hint, fn: () => move(k) });
+  }
+  opts.push({ label: 'Pack', hint: `${p.inv.reduce((n, it) => n + (it.qty || 1), 0)} things, ${p.gold} gold`, fn: () => inventory(explore) });
+  opts.push({ label: 'Character', hint: p.points ? `<span class="y">${p.points} point${p.points === 1 ? '' : 's'} to spend!</span>` : `level ${p.level}`, fn: () => character(explore) });
+  if (p.spells.length) opts.push({ label: 'Spellbook', hint: `${p.mp}/${maxMP()} mana`, fn: () => spellMenu(false, explore) });
+  menu(`${depthName().toUpperCase()} — ${ROOM_NAME[r.type]}`, opts);
+}
+function openChest(r, safe) {
+  const d = G.depth, p = G.p;
+  r.done = true;
+  if (!safe && r.chest.trapped) {
+    say('<span class="r">Click. A needle snaps out of the lock.</span>', 'bad');
+    if (!check('dex', 11 + d, 'You snatch your hand back', thief())) { say(`<span class="r">It takes you in the wrist: ${hurt(dice(`${d}d4`), null, 'a trapped chest')} damage.</span>`, 'hurt'); if (!G.dead) rider('poison', { tier: d }); }
+    if (G.dead) return;
+  }
+  const gold = ri(10, 25) * d;
+  p.gold += gold;
+  say(`The lid groans open. <span class="y">${gold} gold</span> glints inside.`, 'gold');
+  give(loot(d, 0.15));
+  if (chance(0.6)) give(loot(d));
+  gainXP(4 * d);
+}
+function roomActions(r, opts) {
+  const p = G.p, d = G.depth, dc = 11 + d;
+  const done = () => { r.done = true; explore(); };
+  if (r.type === 'treasure' && !r.done) {
+    const c = r.chest;
+    const open = () => {
+      if (c.mimic) { say('<span class="r">The chest opens by itself. It has a tongue.</span>', 'boss', 300); r.en = [spawn('mimic', d)]; return roomFight(r, { ambush: true }); }
+      openChest(r); explore();
+    };
+    if (!c.locked) opts.push({ label: 'Open the chest', fn: open });
+    else {
+      opts.push({ label: 'Pick the lock', hint: c.jammed ? 'your pick snapped off inside' : `DEX DC ${dc}`, off: c.jammed, fn: () => {
+        if (check('dex', dc, 'You work the tumblers', thief())) { c.locked = false; say('The lock gives with a soft click.'); return open(); }
+        c.jammed = true; say('<span class="r">The pick snaps. The lock is jammed for good.</span>'); explore();
+      } });
+      opts.push({ label: 'Smash it open', hint: `STR DC ${dc + 1}; loud, and it hurts to fail`, fn: () => {
+        if (check('str', dc + 1, 'You put your boot to the lid')) { c.locked = false; say('Wood splinters.'); return open(); }
+        say(`<span class="r">The iron bands hold. You wrench your shoulder for ${hurt(ri(1, 4), null, 'a stubborn chest')}.</span>`, 'hurt');
+        if (!G.dead && chance(0.3)) { say('<span class="r">The noise has drawn something.</span>', 'bad'); r.en = mkGroup(d); return roomFight(r, { ambush: true }); }
+        explore();
+      } });
+      const key = p.inv.find(it => it.k === 'skey');
+      if (key) opts.push({ label: 'Use a skeleton key', fn: () => { take(key); c.locked = false; say('The key turns as if the lock were made for it.'); open(); } });
+    }
+  }
+  if (r.type === 'shrine' && !r.done) {
+    if (r.var === 'saint') {
+      opts.push({ label: 'Kneel and pray', hint: `MAG DC ${dc - 1}`, fn: () => {
+        if (check('mag', dc - 1, 'You search for the old words')) { p.st = {}; heal(999); mana(999); say('<span class="g">Warmth, like a hand on your brow. Your wounds close; poison, curse and madness fall away.</span>', 'heal'); }
+        else if (chance(0.3)) { p.st.curse = 1; say('<span class="m">Something answers. It is not the saint. You are CURSED.</span>', 'bad'); }
+        else say('The candles gutter. Nothing is listening.');
+        done();
+      } });
+      opts.push({ label: 'Leave an offering', hint: `${20 * d} gold: the saint is always moved by gold`, off: p.gold < 20 * d, fn: () => { p.gold -= 20 * d; p.st = {}; heal(999); mana(999); say('<span class="g">The coins vanish from the altar. You are healed and cleansed.</span>', 'heal'); done(); } });
+      opts.push({ label: 'Rob the altar', hint: 'the plate is silver', fn: () => {
+        const g = ri(25, 45) * d; p.gold += g; p.st.curse = 1;
+        say(`You prise loose <span class="y">${g} gold</span> worth of silver. <span class="m">The saint's worn face seems to turn. You are CURSED.</span>`, 'bad');
+        if (chance(0.4)) { say('<span class="r">The candles go out. Something cold steps out of the wall.</span>'); r.done = true; r.en = [spawn(d >= 3 ? 'wraith' : 'shade', d)]; return roomFight(r); }
+        done();
+      } });
+    } else {
+      const cost = Math.max(2, Math.ceil(maxHP() * 0.15));
+      opts.push({ label: '<span class="r">Bleed into the black basin</span>', hint: `an older altar, and thirsty: lose ${cost} max HP forever; gain 3 stat points`, off: maxHP() - cost < 5, fn: () => {
+        p.hpPen += cost; clampVitals(); p.points += 3;
+        say(`<span class="r">You open your palm over the stone. It drinks, and something old pays what it owes: 3 points to spend, and ${cost} of your life gone for good.</span>`, 'boss');
+        done();
+      } });
+    }
+  }
+  if (r.type === 'fountain' && !r.done) opts.push({ label: 'Drink', hint: `VIT DC ${dc - 2}: clean water, or not`, fn: () => {
+    if (check('vit', dc - 2, 'You cup your hands and drink')) { p.st.poison = 0; say(`Cold and sweet. <span class="g">+${heal(maxHP() * 0.5)} HP</span>, <span class="c">+${mana(maxMP() * 0.5)} mana</span>, and the poison is flushed from you.`, 'heal'); }
+    else { p.st.poison = 5; say('<span class="g">It tastes of the dead upstream. You are poisoned.</span>', 'bad'); }
+    done();
+  } });
+  if (r.type === 'corpse' && !r.done) opts.push({ label: 'Search the body', hint: 'the dead do not need it', fn: () => {
+    const x = random();
+    r.done = true;
+    if (x < 0.2 && d >= 1) { say('<span class="r">Its hand closes around your wrist.</span>', 'boss', 250); r.en = [spawn(d >= 4 ? 'thrall' : d >= 2 ? 'ghoul' : 'zombie', d)]; return roomFight(r, { ambush: true }); }
+    if (x < 0.4) { say('Nothing but rot and flies.'); rider('poison', { tier: d }); }
+    else { const g = ri(5, 15) * d; p.gold += g; say(`A purse with <span class="y">${g} gold</span>, and more besides.`, 'gold'); give(loot(d)); }
+    explore();
+  } });
+  if (r.type === 'library' && !r.done) opts.push({ label: 'Read the open grimoire', hint: `MAG DC ${dc}: knowledge, or a price`, fn: () => {
+    if (check('mag', dc, 'You follow the crawling script')) { say('The page lies still for you. You tear it free.'); give(mk(pickSpellItem('tome', Math.min(4, d + 1)))); gainXP(6 * d); }
+    else { const n = Math.ceil(p.mp / 2); p.mp -= n; p.st.madness = Math.min(5, (p.st.madness || 0) + 1); say(`<span class="m">The script crawls off the page and in through your eyes. ${n} mana burns away. MADNESS ${p.st.madness}.</span>`, 'bad'); }
+    done();
+  } });
+  if (r.type === 'prisoner' && !r.done) {
+    const free = stat_ => () => {
+      if (!check(stat_, dc - 1, stat_ === 'str' ? 'You heave at the cage door' : 'You work at the cage lock', stat_ === 'dex' ? thief() : 0)) { say('The cage holds. The whispering turns to weeping.'); return explore(); }
+      r.done = true;
+      if (chance(0.25)) { say('<span class="r">"Thank you," it says, and unfolds, and is far too tall.</span>', 'boss', 300); r.en = [spawn(d >= 4 ? 'starspawn' : d >= 3 ? 'drowned' : d >= 2 ? 'flayer' : 'acolyte', d)]; return roomFight(r, { ambush: true }); }
+      say('A starved novice tumbles out. <span class="g">"The stair — I saw where they carried the others."</span> She scratches a map in the dust and presses something into your hand.', 'heal');
+      for (const x of G.floor.rooms) x.seen = true;
+      for (const x of G.floor.rooms) if (x.type === 'stairs' || x.type === 'boss' || x.type === 'reliquary') x.known = true;
+      give(loot(d, 0.1)); gainXP(8 * d);
+      explore();
+    };
+    opts.push({ label: 'Force the cage', hint: `STR DC ${dc - 1}`, fn: free('str') });
+    opts.push({ label: 'Pick the cage lock', hint: `DEX DC ${dc - 1}`, fn: free('dex') });
+  }
+  if (r.type === 'camp' && !r.done) opts.push({ label: 'Make camp and rest', hint: p.hp >= maxHP() && p.mp >= maxMP() ? 'you are rested; save the fire for when you need it' : 'recover most of your strength — if nothing finds you', off: p.hp >= maxHP() && p.mp >= maxMP(), fn: () => {
+    r.done = true;
+    if (d >= 2 && chance(0.2)) { say('<span class="r">You wake to breathing that is not yours.</span>', 'bad', 300); r.en = mkGroup(d); return roomFight(r, { ambush: true }); }
+    say(`You sleep badly, but you sleep. <span class="g">+${heal(maxHP() * 0.65)} HP</span>, <span class="c">+${mana(maxMP() * 0.65)} mana</span>.`, 'heal');
+    explore();
+  } });
+  if (r.type === 'peddler') {
+    opts.push({ label: 'Buy from the peddler', fn: () => shop(r.shop, 1.3, explore) });
+    opts.push({ label: 'Sell to the peddler', fn: () => sell(explore) });
+  }
+  if (r.type === 'empty' && !r.done) opts.push({ label: 'Search the room', hint: `DEX DC ${dc}`, fn: () => {
+    if (check('dex', dc, 'You run your fingers along the stones', thief())) { const g = ri(6, 14) * d; p.gold += g; say(`A loose stone, and behind it <span class="y">${g} gold</span> someone meant to come back for.`, 'gold'); if (chance(0.35)) give(loot(d)); }
+    else say('Dust, and the feeling of being watched.');
+    done();
+  } });
+  if (r.type === 'reliquary' && !r.done) opts.push({ label: 'Open the silver grille', fn: () => {
+    say('The bars swing wide at your touch, as if they had been waiting for someone to get this far.', 'spell', 300);
+    give(mk(BOSSES[G.boss].bane));
+    say(`<span class="m">Etched into the plinth: "${{ necro: 'SALT THE EARTH AND THE DEAD LIE QUIET', lich: 'HER SOUL IS IN THE JAR. THE JAR IS CRACKED. FINISH IT', dragon: 'ANOINT THE BLADE. EVEN OLD SCALE WILL PART', spawn: 'LOOK NOT UPON IT WITHOUT THE SIGN' }[G.boss]}." Now you know what waits below.</span>`);
+    give(mk(pickOne(UNIQUES)));
+    gainXP(40);
+    done();
+  } });
+  if (r.type === 'stairs') opts.push({ label: 'Descend the stairs', hint: `to depth ${d + 1}; there is no way back up`, fn: descend });
+}
+function trapEvent(r) {
+  const T = TRAPS[r.var], dc = 11 + G.depth, p = G.p;
+  const spring = () => {
+    r.done = true;
+    const ok = check(T.save, dc, `You try to ${T.act}`, T.save === 'dex' ? thief() : 0);
+    let d = dice(`${G.depth + 1}d4`) + G.depth;
+    if (ok) d = Math.floor(d / 2);
+    say(`<span class="r">The ${T.n} takes ${hurt(d, T.type, 'a ' + T.n)} HP from you${ok ? ' — it could have been worse' : ''}.</span>`, 'hurt');
+    if (G.dead || ok) return;
+    if (T.fx === 'poison') { p.st.poison = 4; say('  <span class="g">You are poisoned.</span>'); }
+    if (T.fx === 'curse') { p.st.curse = 1; say('  <span class="m">The rune brands you. You are CURSED.</span>'); }
+    if (T.fx === 'bleed') { say(`  <span class="r">You bleed for another ${hurt(ri(2, 5), null, 'blood loss')}.</span>`); }
+  };
+  if (!check('dex', dc - 2, 'You study the way ahead', thief())) { say('<span class="r">You see nothing wrong. You are wrong.</span>', 'bad', 250); spring(); return explore(); }
+  say(`<span class="y">${T.spot}</span>`);
+  menu('A TRAP', [
+    { label: 'Disarm it', hint: `DEX DC ${dc}; fail and it fires`, fn: () => {
+      if (check('dex', dc, 'You work at the mechanism', thief())) { r.done = true; const g = ri(4, 9) * G.depth; p.gold += g; say(`It comes apart in your hands. The parts are worth <span class="y">${g} gold</span>.`, 'gold'); gainXP(5 * G.depth); }
+      else spring();
+      explore();
+    } },
+    { label: 'Edge past it', hint: `${S3[T.save]} DC ${dc - 3}`, fn: () => {
+      if (check(T.save, dc - 3, 'You inch along the wall')) { r.done = true; say('You do not breathe until you are across.'); } else spring();
+      explore();
+    } },
+    { label: 'Turn back', fn: () => { G.pos = G.prev; say('You back away the way you came.'); explore(); } },
+  ]);
+}
+
+// ----------------------------------------------------------------------------- the tavern
+function shop(stock, markup, back, cur = 0) {
+  const p = G.p;
+  const opts = stock.map((it, i) => { const price = Math.ceil(it.val * markup); return { label: `${iname(it)} <span class="y">${price}g</span>`, hint: idesc(it), off: p.gold < price, fn: () => {
+    p.gold -= price;
+    const { inf, ...mine } = it;
+    give(JSON.parse(JSON.stringify(mine)));
+    if (!inf) stock.splice(i, 1);
+    shop(stock, markup, back, i);
+  } }; });
+  opts.push(backOpt(back));
+  menu(`BUY — you have ${p.gold} gold`, opts, cur);
+}
+function sell(back, cur = 0) {
+  const p = G.p;
+  const opts = p.inv.filter(it => base(it).kind !== 'bane').map((it, i) => { const price = Math.max(1, Math.floor(it.val * 0.4)); return { label: `${iname(it)} <span class="y">${price}g</span>`, hint: idesc(it), fn: () => { take(it); p.gold += price; say(`Sold the ${it.name} for ${price} gold.`, 'gold'); sell(back, i); } }; });
+  opts.push(backOpt(back));
+  menu(`SELL — you have ${p.gold} gold`, opts, cur);
+}
+function arriveTavern() {
+  G.scene = 'tavern';
+  G.shop = mkShop(Math.max(1, G.maxDepth));
+  head('THE HANGED LANTERN');
+  say(G.recall ? 'The regulars stare at the blood on you, then go back to their cups. The rune-door hangs in the corner, humming.' : 'Marga wipes a tankard that will never be clean. "The cellar door\'s through the back," she says. "It didn\'t use to go down so far."');
+  tavern();
+}
+function tavern(cur = 0) {
+  const p = G.p, cot = G.restFree ? 0 : 6 * p.level, ill = p.st.curse || p.st.madness || p.st.poison;
+  G.scene = 'tavern';
+  $('where').textContent = 'TAVERN.EXE';
+  save();
+  menu('THE HANGED LANTERN', [
+    { label: 'Buy from Marga', hint: 'arms, armour, potions, tomes', fn: () => shop(G.shop, 1, () => tavern(0)) },
+    { label: 'Sell', fn: () => sell(() => tavern(1)) },
+    { label: 'Rent a cot', hint: cot ? `${cot} gold: full rest` : 'the first night is on the house', off: p.gold < cot || (p.hp >= maxHP() && p.mp >= maxMP()), fn: () => {
+      p.gold -= cot; G.restFree = false; heal(999); mana(999);
+      say('You sleep like the dead, and for once do not join them. <span class="g">Fully rested.</span>', 'heal'); tavern(2);
+    } },
+    { label: 'Buy a round and listen', hint: '3 gold: rumours', off: p.gold < 3, fn: () => {
+      p.gold -= 3;
+      const x = random();
+      const line = x < 0.4 ? BOSSES[G.boss].rumour : x < 0.5 ? BOSSES[pickOne(Object.keys(BOSSES))].rumour : pickOne(RUMOURS);
+      say(`<span class="d">A ${pickOne(['gravedigger', 'one-eyed trapper', 'widow', 'drunk sexton', 'tinker', 'deserter'])} leans in:</span> "${line}"`); tavern(3);
+    } },
+    { label: 'Confess to the drunk priest', hint: ill ? '15 gold: lifts curse, madness and poison' : 'you carry nothing he can lift', off: !ill || p.gold < 15, fn: () => {
+      p.gold -= 15; p.st = {};
+      say('Father Oswin makes the sign with a shaking hand, and breathes gin on you. <span class="g">It works anyway.</span>', 'heal'); tavern(4);
+    } },
+    { label: 'Read the names carved in the table', fn: () => {
+      const graves = FIXED_SEED ? [] : saved.get('graves', []);
+      if (!graves.length) say('<span class="d">The table is new. The old one was full.</span>');
+      else { say('<span class="d">Names, knifed into the wood by those who went down:</span>'); for (const g of graves.slice(-6)) say(`  <span class="d">${g}</span>`); }
+      tavern(5);
+    } },
+    { label: 'Pack', hint: `${p.gold} gold`, fn: () => inventory(() => tavern(6)) },
+    { label: 'Character', hint: p.points ? `<span class="y">${p.points} point${p.points === 1 ? '' : 's'} to spend!</span>` : `level ${p.level}`, fn: () => character(() => tavern(7)) },
+    G.recall ? { label: 'Step back through the rune-door', hint: `returns you to depth ${G.depth}`, fn: () => { G.recall = false; say('The light closes behind you. The dark is exactly as you left it.', 'spell'); enterRoom(true); } }
+      : { label: '<span class="r">Descend into the Hollow</span>', hint: 'there is no way back up', fn: descend },
+  ], cur);
+}
+function character(back, cur = 0, spent = {}) {
+  const p = G.p;
+  const row = k => ({
+    label: `${SN[k].padEnd(10)} <b>${String(p.base[k]).padStart(2)}</b>${gear(k) ? ` <span class="b">${sg(gear(k))}</span>` : ''}  <span class="d">(bonus ${sg(mod(k))})</span>`,
+    hint: SHINT[k], off: !p.points && !spent[k],
+    fn: () => { if (!p.points) return SFX.bad(); p.base[k]++; p.points--; spent[k] = (spent[k] || 0) + 1; character(back, STATS.indexOf(k), spent); },
+    right: () => { if (p.points) { p.base[k]++; p.points--; spent[k] = (spent[k] || 0) + 1; } character(back, STATS.indexOf(k), spent); },
+    left: () => { if (spent[k]) { p.base[k]--; p.points++; spent[k]--; clampVitals(); } character(back, STATS.indexOf(k), spent); },
+  });
+  menu(`${p.name.toUpperCase()} — ${p.points} POINT${p.points === 1 ? '' : 'S'} TO SPEND`, [...STATS.map(row), { label: p.points ? 'Done for now' : 'Done', back: true, fn: () => { clampVitals(); back(); } }], cur);
+}
+
+// ----------------------------------------------------------------------------- a new hero
+function newGame() {
+  G = { v: 1, boss: pickOne(Object.keys(BOSSES)), scene: 'create', depth: 0, maxDepth: 0, floor: null, pos: 0, prev: 0, p: null, shop: null, restFree: true, recall: false };
+  $('where').textContent = 'TAVERN.EXE';
+  say('<span class="h">THE HOLLOW BENEATH</span>');
+  say('<span class="d">(C) the Year of Ash. All souls reserved.</span>');
+  say('');
+  say('Rain hammers the shutters of <span class="a">THE HANGED LANTERN</span>, last alehouse before the Hollow. Vessel\'s End has buried a third of its children since the ground opened under the old abbey.');
+  say('Nobody here asks why you have come. They only ask what name to carve in the table, for when you do not come back.');
+  say('');
+  say('The innkeeper, Marga, squints at you through pipe-smoke. <span class="y">"And what are you supposed to be?"</span>');
+  chooseClass();
+}
+function chooseClass() {
+  menu('WHO ARE YOU?', Object.entries(CLASSES).map(([k, c]) => ({
+    label: c.n.padEnd(12), hint: `${c.d} <span class="b">STR ${c.base.str} DEX ${c.base.dex} VIT ${c.base.vit} MAG ${c.base.mag}</span>`,
+    fn: () => { say(`"A ${c.n.toLowerCase()}." She does not sound impressed. <span class="y">"Name?"</span>`); chooseName(k); },
+  })));
+}
+function chooseName(cls) {
+  const names = [];
+  while (names.length < 6) { const n = pickOne(NAMES); if (!names.includes(n)) names.push(n); }
+  menu('WHAT NAME SHALL THEY CARVE?', [...names.map(n => ({ label: n, fn: () => makeHero(cls, n) })), { label: 'None of those', hint: 'other names', fn: () => chooseName(cls) }, backOpt(chooseClass)]);
+}
+function makeHero(cls, name) {
+  const c = CLASSES[cls];
+  const p = G.p = { name, cls, level: 1, xp: 0, xpAll: 0, points: 8, base: { ...c.base }, hp: 1, mp: 0, gold: c.gold, inv: [], eq: { weapon: null, armor: null, shield: null, ring: null, amulet: null },
+    spells: [...c.spells], st: {}, whet: 0, hpPen: 0, kills: 0 };
+  for (const k of c.kit) { const it = mk(k); if (GEAR.includes(base(it).kind)) p.eq[base(it).kind] = it; else give(it, true); }
+  p.hp = maxHP(); p.mp = maxMP();
+  say(`"${name}." Marga carves it into the table with the ease of long practice. "Sit. Drink. Decide what you are made of."`);
+  say(`<span class="d">You have <b>8 points</b> to shape ${name}. Enter or → spends a point, ← takes it back. You will earn 4 more with every level.</span>`);
+  character(() => { p.hp = maxHP(); p.mp = maxMP(); G.shop = mkShop(1); say(`You have ${p.gold} gold, and the night to prepare.`); tavern(); });
+}
+function deathMenu() {
+  const p = G.p, line = `${p.name} the ${CLASSES[p.cls].n}, level ${p.level} — slain by ${G.dead} on depth ${G.depth}`;
+  C = null;
+  say('');
+  say(`<span class="r">You are dead. ${pickOne(['No one will come for the body.', 'Upstairs, Marga pours one out without knowing why.', 'The Hollow keeps what it kills.', 'Your torch burns a little longer than you do.'])}</span>`, 'dead', 400);
+  if (!FIXED_SEED) { saved.remove('state'); saved.set('graves', [...saved.get('graves', []), line].slice(-12)); }
+  updateScore();
+  M = { title: 'YOUR STORY ENDS HERE', opts: [{ label: 'Let the dark take you', fn: () => { M = null; endRound(false, { title: 'YOU DIED', detail: line }); } }], cur: 0, top: 0 };
+  dirty = true;
+}
+function victory() {
+  const p = G.p, b = BOSSES[G.boss];
+  G.won = true;
+  say('');
+  say(`<span class="m">${b.end}</span>`, 'win', 600);
+  say(`<span class="y">${p.name} climbs back toward the rain. In Vessel's End, a name is sanded off a table.</span>`);
+  if (!FIXED_SEED) saved.remove('state');
+  updateScore();
+  M = { title: 'THE HOLLOW IS SILENT', opts: [{ label: 'Climb back to the light', fn: () => { M = null; endRound(true, { title: 'THE HOLLOW IS SILENT', detail: `${p.name} the ${CLASSES[p.cls].n}, level ${p.level}, slew ${b.title} — ${p.kills} kills, ${p.gold} gold` }); } }], cur: 0, top: 0 };
+  dirty = true;
+}
+function updateScore() { if (G?.p) score = G.p.xpAll + G.p.gold + Math.max(0, G.maxDepth - 1) * 100 + (G.won ? 1500 : 0); }
+function save() { if (!FIXED_SEED && G.p && !G.dead && !G.won) saved.set('state', G); }
+
+// ----------------------------------------------------------------------------- the side panel
+const meter = (v, max, w = 14) => { const n = max > 0 ? Math.max(v > 0 ? 1 : 0, Math.round(w * v / max)) : 0; return '[' + '#'.repeat(n) + '-'.repeat(w - n) + ']'; };
+function renderSheet() {
+  const p = G?.p;
+  if (!p) { $('sheet').innerHTML = '<span class="d">No name is carved yet.</span>'; $('map').innerHTML = ''; return; }
+  const w = weapon(), st = [];
+  if (p.st.poison) st.push('<span class="g">poisoned</span>');
+  if (p.st.curse) st.push('<span class="m">cursed</span>');
+  if (p.st.madness) st.push(`<span class="m">madness ${p.st.madness}</span>`);
+  if (C) { if (C.pst.bleed) st.push('<span class="r">bleeding</span>'); if (C.pst.burn) st.push('<span class="o">burning</span>'); if (C.pst.chill) st.push('<span class="b">sapped</span>'); if (C.pst.stun) st.push('<span class="r">helpless</span>');
+    for (const [k, n] of [['bless', 'blessed'], ['stone', 'stoneskin'], ['bark', 'ironbark'], ['fury', 'fury'], ['mshield', 'mana shield'], ['haste', 'quickened']]) if (C.b[k]) st.push(`<span class="y">${n}</span>`); }
+  if (p.whet) st.push('<span class="y">whetted</span>');
+  $('sheet').innerHTML = [
+    `<span class="h">${p.name.toUpperCase()}</span> <span class="d">the ${CLASSES[p.cls].n}</span>`,
+    `Level ${p.level}${p.points ? ` <span class="y">(+${p.points} pts)</span>` : ''}   ${G.depth ? 'Depth ' + G.depth : 'Tavern'}`,
+    `<span class="r">HP ${meter(p.hp, maxHP())}</span> ${p.hp}/${maxHP()}`,
+    `<span class="c">MP ${meter(p.mp, maxMP())}</span> ${p.mp}/${maxMP()}`,
+    `<span class="d">XP ${meter(p.xp, needXP(p.level))} ${p.xp}/${needXP(p.level)}</span>`,
+    `STR <b>${stat('str')}</b> DEX <b>${stat('dex')}</b> VIT <b>${stat('vit')}</b> MAG <b>${stat('mag')}</b>`,
+    `DEF <b>${pDEF()}</b>   <span class="y">Gold ${p.gold}</span>`,
+    `<span class="d">Arm:</span> ${w.n.slice(0, 30)}`,
+    `<span class="d">     ${w.dice}${sg(mod(w.stat) + gear('dmg'))} ${w.type}, hit ${sg(mod(w.stat) + prof() + gear('hit') + pmod())}</span>`,
+    st.length ? st.join(' ') : '<span class="d">hale, for now</span>',
+  ].join('\n');
+  if (C) {
+    $('map').innerHTML = '<span class="h">FOES</span>\n' + C.en.map((e, i) => {
+      if (e.dead) return `<span class="d">  ${e.name.slice(0, 30)}\n  dead</span>`;
+      const s = Object.keys(e.st).filter(k => e.st[k] > 0 && k !== 'sleep').map(k => ({ burn: 'burning', poison: 'poisoned', stun: e.st.sleep ? 'asleep' : 'helpless', chill: 'chilled', weak: 'hexed' })[k]).join(' ');
+      return `${i === C.tgt ? '<span class="a">&gt;</span>' : ' '} <span class="${e.boss ? 'm' : e.champ ? 'o' : ''}">${e.name.slice(0, 30)}</span>\n  <span class="r">${meter(e.hp, e.max, 12)}</span> ${Math.max(0, e.hp)}/${e.max} <span class="d">DEF ${e.def}</span>${s ? `\n  <span class="y">${s}</span>` : ''}${e.wind ? '\n  <span class="y">WINDING UP</span>' : ''}`;
+    }).join('\n');
+  } else if (G.scene === 'dungeon' && G.floor) $('map').innerHTML = renderMap();
+  else $('map').innerHTML = '<span class="h">THE HANGED LANTERN</span>\n<span class="d">Vessel\'s End\n\nA fire. A roof. Watered ale.\nA cellar door that goes down\nmuch too far.</span>';
+}
+function renderMap() {
+  const rooms = G.floor.rooms, at = {};
+  for (const r of rooms) if (r.visited || r.seen) at[r.x + ',' + r.y] = r;
+  const glyph = r => {
+    if (r.id === G.pos) return '<span class="a"><b>@</b></span>';
+    if (!r.visited) return r.type === 'boss' ? '<span class="r">!</span>' : r.known ? (r.type === 'stairs' ? '<span class="y">&gt;</span>' : '<span class="m">*</span>') : '<span class="d">?</span>';
+    if (r.en?.some(e => !e.dead)) return '<span class="r">!</span>';
+    if (r.type === 'stairs') return '<span class="y">&gt;</span>';
+    if (r.type === 'peddler') return '<span class="y">$</span>';
+    if (r.type === 'camp' && !r.done) return '<span class="g">c</span>';
+    if (['treasure', 'shrine', 'fountain', 'library', 'reliquary', 'corpse', 'prisoner'].includes(r.type) && !r.done) return '<span class="c">+</span>';
+    if (r.type === 'trap' && !r.done) return '<span class="r">^</span>';
+    return '.';
+  };
+  let out = `<span class="h">DEPTH ${G.depth}</span> <span class="d">${depthName()}</span>\n`;
+  for (let y = 0; y < MAP_H; y++) {
+    let a = '', b = '';
+    for (let x = 0; x < MAP_W; x++) {
+      const r = at[x + ',' + y];
+      a += r ? `<span class="d">[</span>${glyph(r)}<span class="d">]</span>` : '   ';
+      a += r && r.ex.e !== undefined && (r.visited || rooms[r.ex.e].visited) ? '<span class="d">-</span>' : ' ';
+      b += r && r.ex.s !== undefined && (r.visited || rooms[r.ex.s].visited) ? '<span class="d"> |  </span>' : '    ';
+    }
+    out += a + '\n' + b + '\n';
+  }
+  return out + '<span class="d">@ you  ? unknown  + of interest\n! danger  &gt; stairs  $ peddler\n^ trap   c camp</span>';
+}
+
+// ----------------------------------------------------------------------------- the bones, in 3D
+let die, dieMat, embers, emberSpeed, dieSpin = 0, dieShown = null, dieTime = 0, clock = 0;
+const dieAxis = new THREE.Vector3(1, 1, 0).normalize(), dieRest = new THREE.Quaternion(), dieTurn = new THREE.Quaternion(), dieTone = new THREE.Color(), dieFace = new THREE.Vector3();
+function showDie(d, silent) {
+  dieShown = d; dieTime = 0;
+  dieSpin = silent ? 0 : 16 + Math.random() * 8;
+  dieAxis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+  $('dienum').textContent = '';
+  $('dielabel').textContent = d.label || '';
+}
+function build() {
+  scene.fog = null;
+  camera.position.set(0, 0, 10);
+  camera.lookAt(0, 0, 0);
+  const geo = new THREE.IcosahedronGeometry(1, 0);
+  dieMat = new THREE.MeshStandardMaterial({ color: PALETTE.accent, flatShading: true, roughness: 0.3, metalness: 0.25, emissive: PALETTE.accent, emissiveIntensity: 0.25 });
+  die = new THREE.Mesh(geo, dieMat);
+  die.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: PALETTE.background })));
+  const pos = geo.attributes.position;
+  const normal = new THREE.Vector3().fromBufferAttribute(pos, 0).add(new THREE.Vector3().fromBufferAttribute(pos, 1)).add(new THREE.Vector3().fromBufferAttribute(pos, 2)).normalize();
+  dieFace.copy(normal);
+  scene.add(die);
+
+  // Embers drifting up behind the terminal, as if the tavern fire were just out of sight.
+  const count = 260, points = new Float32Array(count * 3);
+  emberSpeed = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    points[i * 3] = (Math.random() - 0.5) * 30; points[i * 3 + 1] = (Math.random() - 0.5) * 16; points[i * 3 + 2] = -6 + Math.random() * 9;
+    emberSpeed[i] = 0.25 + Math.random() * 0.8;
+  }
+  const emberGeo = new THREE.BufferGeometry();
+  emberGeo.setAttribute('position', new THREE.BufferAttribute(points, 3));
+  embers = new THREE.Points(emberGeo, new THREE.PointsMaterial({ color: new THREE.Color(PALETTE.orange).lerp(new THREE.Color(PALETTE.red), 0.3), size: 0.09, transparent: true, opacity: PALETTE.mode === 'dark' ? 0.85 : 0.6 }));
+  scene.add(embers);
+
+  menuEl.addEventListener('click', event => { const el = event.target.closest('.opt'); if (el) clickPick = +el.dataset.i; });
+}
+function resized() {
+  // Put the die where the dice box is on the page, sized to fit it.
+  const box = $('diebox').getBoundingClientRect();
+  if (!box.width) return;
+  const ndc = new THREE.Vector3((box.left + box.width / 2) / innerWidth * 2 - 1, -((box.top + box.height * 0.44) / innerHeight) * 2 + 1, 0.5).unproject(camera);
+  const dir = ndc.sub(camera.position).normalize(), distance = 7;
+  die.position.copy(camera.position).addScaledVector(dir, distance);
+  const worldHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  dieRest.setFromUnitVectors(dieFace, dir.clone().negate());
+  die.scale.setScalar(Math.max(0.2, box.height / innerHeight * worldHeight * 0.29));
+}
+
+function reset() {
+  logEl.innerHTML = ''; queue = []; C = null; M = null; dieShown = null; score = 0;
+  $('dienum').textContent = ''; $('dielabel').textContent = 'the bones are waiting';
+  const kept = !FIXED_SEED && !fresh ? saved.get('state', null) : null;
+  if (fresh && !FIXED_SEED) saved.remove('state');
+  fresh = false;
+  if (kept?.v === 1 && kept.p && kept.scene !== 'create') {
+    G = kept;
+    say(`<span class="d">...restoring ${G.p.name} from the last crossroads.</span>`);
+    if (G.scene === 'tavern') tavern(); else { head(ROOM_NAME[room().type].toUpperCase()); explore(); }
+  } else {
+    newGame();
+  }
+  const waiting = !FIXED_SEED && saved.get('state', null);
+  $('title-save').innerHTML = waiting?.p ? `${waiting.p.name}, level ${waiting.p.level} ${CLASSES[waiting.p.cls].n}, is waiting. <span class="dim">Space continues · N starts a new hero</span>` : '';
+  updateScore();
+}
+function screenInput(code) {
+  if (code === 'KeyN' && state === 'title' && $('title-save').textContent) { fresh = true; startRound(); return true; }
+  return false;
+}
+
+function update() {
+  if (!M) return;
+  const picked = clickPick; clickPick = -1;
+  const digit = [1, 2, 3, 4, 5, 6, 7, 8, 9].find(n => wasPressed('n' + n));
+  const any = picked >= 0 || digit || ['up', 'down', 'left', 'right', 'action', 'back'].some(wasPressed);
+  if (queue.length) { if (any) flush(); return; }
+  const n = M.opts.length, o = M.opts[M.cur];
+  if (picked >= 0) return choose(picked);
+  if (digit) { if (M.top + digit - 1 < n) { M.cur = M.top + digit - 1; choose(M.cur); } return; }
+  if (wasPressed('up')) { M.cur = (M.cur + n - 1) % n; SFX.blip(); dirty = true; }
+  else if (wasPressed('down')) { M.cur = (M.cur + 1) % n; SFX.blip(); dirty = true; }
+  else if (wasPressed('left') && o.left) { SFX.blip(); o.left(); dirty = true; }
+  else if (wasPressed('right') && o.right) { SFX.blip(); o.right(); dirty = true; }
+  else if (wasPressed('action')) choose(M.cur);
+  else if (wasPressed('back')) { const i = M.opts.findIndex(x => x.back); if (i >= 0) choose(i); }
+}
+
+function draw(dt) {
+  clock += dt;
+  $('ui').classList.toggle('live', state === 'playing');
+  // The terminal types its lines out one at a time; any key hurries it.
+  if (queue.length && state !== 'paused' && state !== 'help') {
+    queueWait -= dt * 1000;
+    let burst = 0;
+    while (queue.length && queueWait <= 0 && burst++ < 4) { const line = queue.shift(); reveal(line); queueWait += line.wait; }
+    if (!queue.length) { queueWait = 0; dirty = true; }
+  }
+  menuEl.classList.toggle('wait', queue.length > 0);
+  if (dirty && !queue.length) { dirty = false; renderMenu(); renderSheet(); updateScore(); }
+  else if (dirty && !menuEl.firstChild) renderMenu();
+
+  // The die tumbles, then settles with a face to the player and the roll written across it.
+  dieSpin = THREE.MathUtils.damp(dieSpin, 0, 6, dt);
+  dieTime += dt;
+  const settled = dieSpin < 0.25;
+  dieTurn.setFromAxisAngle(dieAxis, settled ? Math.sin(clock * 0.8) * 0.06 : dieSpin);
+  die.quaternion.copy(dieTurn).multiply(dieRest);
+  const tone = !dieShown || !settled ? PALETTE.accent : dieShown.crit || dieShown.r === 20 ? PALETTE.yellow : dieShown.ok ? PALETTE.green : PALETTE.red;
+  dieMat.color.lerp(dieTone.set(tone), Math.min(1, dt * 10));
+  dieMat.emissive.copy(dieMat.color);
+  if (dieShown && settled && !$('dienum').textContent) $('dienum').textContent = dieShown.r;
+
+  const points = embers.geometry.attributes.position;
+  for (let i = 0; i < points.count; i++) {
+    let y = points.getY(i) + emberSpeed[i] * dt;
+    if (y > 8) y = -8;
+    points.setY(i, y);
+    points.setX(i, points.getX(i) + Math.sin(clock * emberSpeed[i] + i) * dt * 0.15);
+  }
+  points.needsUpdate = true;
+}
+
+// =============================================================================
+// THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
+// =============================================================================
+$('best').textContent = best === null ? '—' : formatScore(best);
+
+function show(next) {
+  state = next;
+  for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
+}
+
+function startRound() {
+  reset();
+  _stepPressed.clear();               // the key that started the round is not its first move
+  _stepClicks.clear();
+  show('playing');
+  sound(440, 0.12, 'square', 880);
+}
+
+function endRound(won, { title, detail } = {}) {
+  if (state !== 'playing') return;
+  // A first round that scored nothing sets no best worth cheering.
+  const isBest = BEST_IS === 'lower' ? won && (best === null || score < best) : score > (best ?? 0);
+  if (isBest) { best = score; saved.set('best', best); $('best').textContent = formatScore(best); }
+  $('over-title').textContent = title ?? (won ? 'YOU WIN' : 'GAME OVER');
+  $('over-detail').textContent = detail ?? `Score ${formatScore(score)}`;
+  $('over-best').textContent = isBest ? 'New best!' : '';
+  show(won ? 'won' : 'over');
+}
+
+for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1;
+
+// The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
+const STEP = 1 / 120, _clock = new THREE.Clock();
+let _accumulator = 0;
+
+function frame() {
+  const dt = Math.min(_clock.getDelta(), 0.1);       // a hidden window must not leap ahead
+
+  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); }
+  if (state === 'help') {
+    if (_pressed.size) show(_helpFrom);
+  } else if (wasPressed('help') && state !== 'playing') {
+    _helpFrom = state;
+    show('help');
+  } else if ((state === 'title' || state === 'over' || state === 'won') && wasPressed('pause') && history.length > 1) {
+    history.back();                                      // back to Game Vibes, which opened the game
+  } else if (state === 'title' || state === 'over' || state === 'won') {
+    const kept = typeof screenInput === 'function' && [..._pressed].some(code => screenInput(code));
+    if (!kept && (wasPressed('action') || wasClicked(0))) startRound();
+  } else if (state === 'paused') {
+    if (wasPressed('pause')) show('playing');
+    else if (wasPressed('leave') && history.length > 1) history.back();   // back to Game Vibes, mid-round
+  } else if (wasPressed('pause')) {
+    show('paused');
+  } else {
+    _accumulator += dt;
+    for (let steps = 0; _accumulator >= STEP && steps < 12 && state === 'playing'; steps++) {
+      _inStep = true;
+      update(STEP);
+      _inStep = false;
+      _stepPressed.clear();
+      _stepClicks.clear();
+      _accumulator -= STEP;
+    }
+  }
+  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); _stepClicks.clear(); }
+  _pressed.clear();
+  _clicks.clear();
+
+  if (typeof draw === 'function') draw(dt, _accumulator / STEP);
+  $('score').textContent = formatScore(score);
+  shake = Math.max(0, shake - dt);
+  const shakeX = (Math.random() - 0.5) * shake, shakeY = (Math.random() - 0.5) * shake;
+  camera.position.x += shakeX;
+  camera.position.y += shakeY;
+  renderer.render(scene, camera);
+  camera.position.x -= shakeX;
+  camera.position.y -= shakeY;
+}
+
+build();
+if (typeof resized === 'function') resized();
+reset();
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>
